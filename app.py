@@ -26,48 +26,84 @@ GREEN = "#0f9d58"
 RED = "#d93025"
 ACCENT = "#00C389"
 
-# MoneyLion-inspired look: white cards, soft grey canvas, one mint accent
+# Banking-grade look: Inter typeface, calm type scale, white cards on a
+# soft grey canvas, one mint accent, tabular numerals for figures.
 st.markdown("""
 <style>
-.block-container {padding-top: 1.6rem; max-width: 1200px;}
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-/* KPI metrics as cards */
+/* typography - applied to text elements only (keeps icon fonts intact) */
+html, body {font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif;}
+p, li, label, input, textarea, td, th,
+h1, h2, h3, h4, h5, h6,
+[data-testid="stMetricValue"], [data-testid="stMetricLabel"],
+[data-testid="stMarkdownContainer"] {
+  font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif !important;
+}
+
+/* calm, compact type scale */
+h1 {font-size: 1.8rem !important; font-weight: 700 !important; letter-spacing: -0.02em !important;}
+h2 {font-size: 1.3rem !important; font-weight: 700 !important; letter-spacing: -0.015em !important;}
+h3 {font-size: 1.08rem !important; font-weight: 600 !important;}
+h4 {font-size: 0.98rem !important; font-weight: 600 !important;}
+p, li {font-size: 0.92rem; line-height: 1.6;}
+[data-testid="stCaptionContainer"] p {font-size: 0.78rem; color: #6B7280;}
+
+/* layout - generous top padding so nothing hides under the host toolbar */
+.block-container {padding-top: 3.4rem; padding-bottom: 3rem; max-width: 1150px;}
+
+/* KPI metrics as cards, with aligned (tabular) figures */
 div[data-testid="stMetric"] {
   background: #FFFFFF;
   border: 1px solid #EAECEF;
-  border-radius: 16px;
-  padding: 16px 20px;
+  border-radius: 14px;
+  padding: 14px 18px;
   box-shadow: 0 1px 3px rgba(20,23,28,.05);
 }
-div[data-testid="stMetric"] [data-testid="stMetricValue"] {font-weight: 700;}
-div[data-testid="stMetric"] [data-testid="stMetricLabel"] {color: #6B7280;}
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {
+  font-size: 1.5rem !important;
+  font-weight: 700;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: -0.01em;
+}
+div[data-testid="stMetric"] [data-testid="stMetricLabel"] {
+  color: #6B7280;
+  font-size: 0.8rem;
+}
 
-/* horizontal radios (nav + lens pickers) as pill buttons */
-div[role="radiogroup"] {gap: .35rem; flex-wrap: wrap;}
+/* horizontal radios (nav + lens pickers) as compact pills, one row */
+div[role="radiogroup"] {gap: .3rem; row-gap: .4rem; flex-wrap: wrap;}
 div[role="radiogroup"] > label {
   background: #FFFFFF;
   border: 1px solid #EAECEF;
   border-radius: 999px;
-  padding: 7px 16px;
+  padding: 5px 13px;
   box-shadow: 0 1px 2px rgba(20,23,28,.04);
   transition: all .15s ease;
 }
+div[role="radiogroup"] > label p {font-size: 0.85rem !important; font-weight: 500;}
 div[role="radiogroup"] > label:hover {border-color: #00C389;}
 div[role="radiogroup"] > label:has(input:checked) {
   background: #E6FAF3;
   border-color: #00C389;
 }
+div[role="radiogroup"] > label:has(input:checked) p {font-weight: 600;}
 div[role="radiogroup"] > label > div:first-child {display: none;}
 
 /* buttons */
-.stButton > button, .stLinkButton > a {border-radius: 999px; font-weight: 600;}
+.stButton > button, .stLinkButton > a {
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
 
-/* tables and charts in soft cards */
+/* tables: soft cards + tabular numerals so columns of figures align */
 div[data-testid="stDataFrame"] {
   border: 1px solid #EAECEF;
   border-radius: 14px;
   background: #FFFFFF;
   box-shadow: 0 1px 3px rgba(20,23,28,.04);
+  font-feature-settings: 'tnum' 1;
 }
 
 /* expanders */
@@ -79,11 +115,11 @@ details[data-testid="stExpander"] {
 
 /* alerts softened */
 div[data-testid="stAlert"] {border-radius: 14px;}
+div[data-testid="stAlert"] p {font-size: 0.88rem;}
 
 /* sidebar */
 section[data-testid="stSidebar"] {background: #FFFFFF; border-right: 1px solid #EAECEF;}
-
-h1, h2, h3 {letter-spacing: -0.01em;}
+section[data-testid="stSidebar"] p, section[data-testid="stSidebar"] li {font-size: 0.85rem;}
 </style>
 """, unsafe_allow_html=True)
 
