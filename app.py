@@ -172,27 +172,31 @@ if "page" not in st.session_state:
 # T212 functions take credentials as arguments so st.cache_data keys every
 # entry per user - two people using this app can never see each other's data.
 
-@st.cache_data(ttl=30, show_spinner=False)
+# Account data: memory-only (privacy), short-ish TTLs.
+# Public market data: long TTLs + persist="disk" so it survives restarts.
+# The sidebar refresh button clears everything on demand.
+
+@st.cache_data(ttl=120, show_spinner=False)
 def positions(key, secret, env):
     return t212.get_positions(key, secret, env)
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def cash(key, secret, env):
     return t212.get_account_cash(key, secret, env)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
 def dividends(key, secret, env):
     return t212.get_dividends(key, secret, env)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
 def order_history(key, secret, env):
     return t212.get_order_history(key, secret, env)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
 def transactions(key, secret, env):
     return t212.get_transactions(key, secret, env)
 
@@ -211,32 +215,32 @@ def instrument_lookup(key, secret, env) -> dict:
         return {}
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def quote(symbol: str):
     return yd.get_quote(symbol)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=86400, persist="disk", show_spinner=False)
 def profile(symbol: str):
     return yd.get_profile(symbol)
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=3600, persist="disk", show_spinner=False)
 def history(symbol: str, period: str):
     return yd.get_history(symbol, period)
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def news(symbol: str):
     return yd.get_news(symbol)
 
 
-@st.cache_data(ttl=604800, show_spinner=False)
+@st.cache_data(ttl=604800, persist="disk", show_spinner=False)
 def universe():
     return screeners.get_universe()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, persist="disk", show_spinner=False)
 def universe_prices(symbols: tuple):
     return screeners.download_prices(list(symbols))
 
