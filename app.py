@@ -236,7 +236,8 @@ def news(symbol: str):
 
 
 @st.cache_data(ttl=604800, persist="disk", show_spinner=False)
-def universe():
+def universe(version: int = 3):
+    # version arg busts older cached universes that lack the cap column
     return screeners.get_universe()
 
 
@@ -253,25 +254,41 @@ def market_data():
     return uni, screeners.price_metrics(close), dt.datetime.now()
 
 
+def _run_split(screen_fn) -> dict:
+    """Run a screen separately for large caps and mid caps."""
+    uni, metrics, _ = market_data()
+    out = {}
+    for label, tier in (("Large caps", "Large"), ("Mid caps", "Mid")):
+        subset = uni[uni["cap"] == tier]
+        out[label] = screen_fn(metrics, subset)
+    return out
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def run_bargain_screen():
-    uni, metrics, _ = market_data()
-    return screeners.screen_bargains(metrics, uni)
+    return _run_split(screeners.screen_bargains)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def run_compounders_screen():
+    return _run_split(screeners.screen_compounders)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def run_value_screen():
+    return _run_split(screeners.screen_deep_value)
 
 
 def run_falls_screen():
-    uni, metrics, _ = market_data()
-    return screeners.screen_recent_falls(metrics, uni)
+    return _run_split(screeners.screen_recent_falls)
 
 
 def run_momentum_screen():
-    uni, metrics, _ = market_data()
-    return screeners.screen_momentum(metrics, uni)
+    return _run_split(screeners.screen_momentum)
 
 
 def run_dip_screen():
-    uni, metrics, _ = market_data()
-    return screeners.screen_dip_uptrend(metrics, uni)
+    return _run_split(screeners.screen_dip_uptrend)
 
 
 # ---------- connection gate ----------
@@ -549,8 +566,9 @@ if page == PAGE_WELCOME:
         "stocks vs funds.\n\n"
         "**🔬 Research a Stock** - price history, fundamentals, analyst "
         "views and news for any ticker.\n\n"
-        "**🔍 Bargain Hunt** - four evidence-based screens across ~650 US, "
-        "UK and EU large caps, each with an AI summary.\n\n"
+        "**🔍 Bargain Hunt** - six evidence-based screens across ~1,300 "
+        "US, UK and EU companies (large and mid caps), each with an AI "
+        "summary.\n\n"
         "**💰 Income & History** - dividends, past orders, cash in and out."
     )
 
@@ -934,12 +952,13 @@ elif page == PAGE_RESEARCH:
 
 elif page == PAGE_HUNT:
     st.markdown(
-        "### Hunting for possible bargains\n"
-        "Two different lenses on ~650 large companies across the US, UK and "
-        "Europe (S&P 500, FTSE 100, EURO STOXX 50). **A word of honesty "
-        "first:** nothing predicts bounce-backs reliably. Studies show "
-        "stocks that fell recently often keep falling for months. These "
-        "screens find *candidates for your research*, nothing more."
+        "### Hunting for ideas\n"
+        "Six lenses on **~1,300 companies** across the US, UK and Europe "
+        "(S&P 500 & MidCap 400, FTSE 100 & 250, EURO STOXX 50), with large "
+        "caps and mid caps shown separately. **A word of honesty first:** "
+        "no screen predicts winners - multibaggers are only obvious in "
+        "hindsight, and recent fallers often keep falling. These screens "
+        "find *candidates for your research*, nothing more."
     )
 
     SCREENS = {
@@ -1011,6 +1030,50 @@ elif page == PAGE_HUNT:
                       "always deepen - check what news caused it before "
                       "forming a view."),
         ),
+        "🏰 Quality compounders": dict(
+            key="compounders_result", kind="compounders",
+            button="Find quality compounders", runner=run_compounders_screen,
+            blurb=("The **long-term lens**: businesses with the traits "
+                   "compounders tend to share - **high return on equity** "
+                   "(reinvests well), **fat operating margins** (pricing "
+                   "power), **growing revenue**, and **manageable debt**. "
+                   "Quality usually isn't cheap; this finds the engines, "
+                   "you judge the price."),
+            cols=["name", "Research", "region", "Sector", "Price", "ROE %",
+                  "Op margin %", "Rev growth %", "Debt/Equity", "6-month %",
+                  "Score"],
+            fmt={"Price": "{:,.2f}", "ROE %": "{:.0f}%",
+                 "Op margin %": "{:.0f}%", "Rev growth %": "{:+.0f}%",
+                 "Debt/Equity": "{:.0f}", "6-month %": "{:+.1f}%",
+                 "Score": "{:.0f}"},
+            footnote=("**Score** (0-100) = 40% return on equity + 30% "
+                      "operating margin + 30% revenue growth, each capped. "
+                      "Entry bar: ROE > 15%, margins > 12%, growth > 5%, "
+                      "debt/equity < 150. Check the valuation on the "
+                      "Research page before falling in love."),
+        ),
+        "💎 Deep value": dict(
+            key="value_result", kind="value",
+            button="Find deep value", runner=run_value_screen,
+            blurb=("The **Graham lens**: profitable companies priced "
+                   "**cheaply relative to earnings and free cash flow**, "
+                   "with debt checks so 'cheap' doesn't mean 'dying'. The "
+                   "opposite philosophy to paying up for quality - buying "
+                   "pound coins for 70p, if you can work out why they're "
+                   "on sale."),
+            cols=["name", "Research", "region", "Sector", "Price",
+                  "Fwd P/E", "FCF yield %", "Off 52w high %", "Debt/Equity",
+                  "Score"],
+            fmt={"Price": "{:,.2f}", "Fwd P/E": "{:.1f}",
+                 "FCF yield %": "{:.1f}%", "Off 52w high %": "{:+.1f}%",
+                 "Debt/Equity": "{:.0f}", "Score": "{:.0f}"},
+            footnote=("**Score** (0-100) = 40% earnings cheapness (forward "
+                      "P/E) + 40% free-cash-flow yield + 20% discount from "
+                      "the 52-week high. Entry bar: profitable, forward "
+                      "P/E < 14, positive FCF, debt/equity < 200. The "
+                      "classic trap: cheap for a reason - always find the "
+                      "reason."),
+        ),
     }
 
     choice = st.radio("Choose a lens", list(SCREENS), horizontal=True,
@@ -1019,8 +1082,8 @@ elif page == PAGE_HUNT:
     st.markdown(cfg["blurb"])
 
     if st.button(cfg["button"], type="primary", key=cfg["key"] + "_btn"):
-        with st.spinner("Screening ~650 large caps (first run takes a "
-                        "minute or two)..."):
+        with st.spinner("Screening ~1,300 companies (first run can take a "
+                        "few minutes)..."):
             try:
                 st.session_state[cfg["key"]] = cfg["runner"]()
                 st.session_state["data_ts"] = market_data()[2]
@@ -1028,30 +1091,36 @@ elif page == PAGE_HUNT:
                 st.error(f"Screen failed: {e}")
 
     result = st.session_state.get(cfg["key"])
-    if result is not None and result.empty:
-        st.info("Nothing passed this screen today.")
-    elif result is not None:
-        summary, used_ai = ai_summary.summarise(result, cfg["kind"])
-        st.markdown("#### The story in plain English")
-        st.markdown(summary)
-        st.caption("Written by AI." if used_ai else
-                   "Auto-generated from the numbers. Add an "
-                   "ANTHROPIC_API_KEY or DEEPSEEK_API_KEY to .env "
-                   "for a smarter AI summary.")
+    if not isinstance(result, dict):
+        result = None
+    if result is not None:
+        for scope, df_scope in result.items():
+            st.markdown(f"### {scope}")
+            if df_scope is None or df_scope.empty:
+                st.info(f"Nothing passed this screen today among "
+                        f"{scope.lower()}.")
+                continue
+            summary, used_ai = ai_summary.summarise(df_scope, cfg["kind"],
+                                                    scope)
+            st.markdown(summary)
+            st.caption("Written by AI." if used_ai else
+                       "Auto-generated from the numbers. Add an "
+                       "ANTHROPIC_API_KEY or DEEPSEEK_API_KEY to .env "
+                       "for a smarter AI summary.")
 
-        show = result.rename_axis("Symbol").reset_index()
-        show["Research"] = show["Symbol"].map(research_link)
-        cols = [c for c in cfg["cols"] if c in show.columns]
-        st.dataframe(
-            show[cols].style.format(cfg["fmt"], na_rep="-"),
-            use_container_width=True, hide_index=True,
-            column_config={
-                "name": "Company",
-                "region": "Region",
-                "Research": st.column_config.LinkColumn(
-                    "Research", display_text="🔬", width="small"),
-            },
-        )
+            show = df_scope.rename_axis("Symbol").reset_index()
+            show["Research"] = show["Symbol"].map(research_link)
+            cols = [c for c in cfg["cols"] if c in show.columns]
+            st.dataframe(
+                show[cols].style.format(cfg["fmt"], na_rep="-"),
+                use_container_width=True, hide_index=True,
+                column_config={
+                    "name": "Company",
+                    "region": "Region",
+                    "Research": st.column_config.LinkColumn(
+                        "Research", display_text="🔬", width="small"),
+                },
+            )
         st.caption(cfg["footnote"])
 
     st.info(
@@ -1064,8 +1133,9 @@ elif page == PAGE_HUNT:
     ts = st.session_state.get("data_ts")
     st.caption(
         "**Data sources:** company lists from Wikipedia's index pages "
-        "(S&P 500, FTSE 100, EURO STOXX 50 - refreshed weekly) · prices "
-        "and fundamentals from Yahoo Finance (can lag ~15 minutes). "
+        "(S&P 500 & MidCap 400, FTSE 100 & 250, EURO STOXX 50 - refreshed "
+        "weekly) · prices and fundamentals from Yahoo Finance (can lag "
+        "~15 minutes). "
         + (f"Prices last fetched **{ts:%a %d %b %Y, %H:%M}**, cached for "
            "1 hour - use the sidebar's refresh button to force an update."
            if ts else "Run a screen to fetch the latest prices.")

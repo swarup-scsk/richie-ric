@@ -12,10 +12,15 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+# (url, region, cap tier, symbol cleaner name)
 WIKI_SOURCES = {
-    "US": ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", "US"),
-    "GB": ("https://en.wikipedia.org/wiki/FTSE_100_Index", "GB"),
-    "EU": ("https://en.wikipedia.org/wiki/EURO_STOXX_50", "EU"),
+    "US-L": ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+             "US", "Large", "us"),
+    "GB-L": ("https://en.wikipedia.org/wiki/FTSE_100_Index", "GB", "Large", "gb"),
+    "EU-L": ("https://en.wikipedia.org/wiki/EURO_STOXX_50", "EU", "Large", "eu"),
+    "US-M": ("https://en.wikipedia.org/wiki/List_of_S%26P_400_companies",
+             "US", "Mid", "us"),
+    "GB-M": ("https://en.wikipedia.org/wiki/FTSE_250_Index", "GB", "Mid", "gb"),
 }
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (portfolio dashboard; personal use)"}
@@ -46,32 +51,35 @@ def _clean_eu(sym: str) -> str:
     return s if "." in s else ""                   # keep only Yahoo-style tickers
 
 
-def get_universe(regions: tuple = ("US", "GB", "EU")) -> pd.DataFrame:
-    """DataFrame: symbol, name, region for the selected index members."""
-    cleaners = {"US": _clean_us, "GB": _clean_gb, "EU": _clean_eu}
+def get_universe() -> pd.DataFrame:
+    """DataFrame: symbol, name, region, cap for all configured indices.
+
+    Large = S&P 500, FTSE 100, EURO STOXX 50.
+    Mid   = S&P MidCap 400, FTSE 250.
+    """
+    cleaners = {"us": _clean_us, "gb": _clean_gb, "eu": _clean_eu}
     rows = []
     errors = []
-    for region in regions:
-        url, _ = WIKI_SOURCES[region]
+    for source, (url, region, cap, cleaner) in WIKI_SOURCES.items():
         try:
             html = requests.get(url, headers=_HEADERS, timeout=30).text
             tables = pd.read_html(io.StringIO(html))
             df, sym_col, name_col = _pick_table(tables)
             if df is None:
-                errors.append(f"{region}: no constituents table found")
+                errors.append(f"{source}: no constituents table found")
                 continue
             for _, r in df.iterrows():
                 raw = str(r[sym_col])
                 if not raw or raw.lower() == "nan":
                     continue
-                sym = cleaners[region](raw)
+                sym = cleaners[cleaner](raw)
                 if not sym:
                     continue
                 rows.append({"symbol": sym,
                              "name": str(r[name_col]) if name_col else sym,
-                             "region": region})
+                             "region": region, "cap": cap})
         except Exception as e:
-            errors.append(f"{region}: {e}")
+            errors.append(f"{source}: {e}")
     if not rows:
         raise RuntimeError(
             "Couldn't build the list of companies to screen. Most likely "
@@ -130,6 +138,11 @@ def fetch_fundamentals(symbols: list) -> pd.DataFrame:
             info = yf.Ticker(s).info or {}
         except Exception:
             info = {}
+        fcf = info.get("freeCashflow")
+        mcap = info.get("marketCap")
+        roe = info.get("returnOnEquity")
+        opm = info.get("operatingMargins")
+        growth = info.get("revenueGrowth")
         rows.append({
             "symbol": s,
             "Fwd P/E": info.get("forwardPE"),
@@ -139,6 +152,11 @@ def fetch_fundamentals(symbols: list) -> pd.DataFrame:
             "Analysts": info.get("numberOfAnalystOpinions"),
             "Rating": info.get("recommendationKey"),
             "Sector": info.get("sector"),
+            "ROE %": roe * 100 if roe is not None else None,
+            "Op margin %": opm * 100 if opm is not None else None,
+            "Rev growth %": growth * 100 if growth is not None else None,
+            "Debt/Equity": info.get("debtToEquity"),
+            "FCF yield %": (fcf / mcap * 100) if fcf and mcap else None,
         })
     return pd.DataFrame(rows).set_index("symbol")
 
@@ -202,3 +220,67 @@ def screen_dip_uptrend(metrics: pd.DataFrame, universe: pd.DataFrame,
              & (m["RSI"] < 35)
              & (m["6-month %"].fillna(0) > 0)]
     return cand.sort_values("RSI").head(top_n)
+
+
+def screen_compounders(metrics: pd.DataFrame, universe: pd.DataFrame,
+                       shortlist_size: int = 45,
+                       top_n: int = 15) -> pd.DataFrame:
+    """Screener 5: quality compounders - the long-term lens.
+
+    Stage 1 (fast): trend intact (above 200-day average), ranked by
+    6-month strength - durable quality tends to be in demand.
+    Stage 2 (slow): fundamentals; keep businesses with high return on
+    equity, real margins, growing revenue, and manageable debt.
+    Score = 40% ROE + 30% margin + 30% growth (each capped, transparent).
+    """
+    m = metrics.join(universe.set_index("symbol"))
+    stage1 = m[m["Vs 200d avg %"] > 0].sort_values(
+        "6-month %", ascending=False).head(shortlist_size)
+    if stage1.empty:
+        return stage1
+
+    fund = fetch_fundamentals(list(stage1.index))
+    out = stage1.join(fund)
+
+    out = out[(out["ROE %"].fillna(0) > 15)
+              & (out["Op margin %"].fillna(0) > 12)
+              & (out["Rev growth %"].fillna(-1) > 5)
+              & (out["Debt/Equity"].fillna(0) < 150)]
+
+    roe = out["ROE %"].clip(0, 40) / 40
+    margin = out["Op margin %"].clip(0, 35) / 35
+    growth = out["Rev growth %"].clip(0, 30) / 30
+    out["Score"] = ((0.4 * roe + 0.3 * margin + 0.3 * growth) * 100).round(0)
+    return out.sort_values("Score", ascending=False).head(top_n)
+
+
+def screen_deep_value(metrics: pd.DataFrame, universe: pd.DataFrame,
+                      shortlist_size: int = 45,
+                      top_n: int = 15) -> pd.DataFrame:
+    """Screener 6: deep value - profitable businesses priced cheaply.
+
+    Stage 1 (fast): meaningfully below the 52-week high but not in
+    freefall this week. Stage 2 (slow): fundamentals; keep profitable
+    names that are cheap on forward earnings, generate real free cash
+    flow, and aren't drowning in debt.
+    Score = 40% earnings cheapness + 40% FCF yield + 20% discount depth.
+    """
+    m = metrics.join(universe.set_index("symbol"))
+    stage1 = m[(m["Off 52w high %"] <= -15) & (m["5-day %"] > -10)]
+    stage1 = stage1.sort_values("Off 52w high %").head(shortlist_size)
+    if stage1.empty:
+        return stage1
+
+    fund = fetch_fundamentals(list(stage1.index))
+    out = stage1.join(fund)
+
+    out = out[(out["EPS (ttm)"].fillna(0) > 0)
+              & (out["Fwd P/E"].fillna(999) < 14)
+              & (out["FCF yield %"].fillna(-1) > 0)
+              & (out["Debt/Equity"].fillna(0) < 200)]
+
+    cheap = (14 - out["Fwd P/E"].clip(4, 14)) / 10
+    fcf = out["FCF yield %"].clip(0, 15) / 15
+    discount = (-out["Off 52w high %"]).clip(0, 50) / 50
+    out["Score"] = ((0.4 * cheap + 0.4 * fcf + 0.2 * discount) * 100).round(0)
+    return out.sort_values("Score", ascending=False).head(top_n)

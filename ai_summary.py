@@ -158,11 +158,58 @@ def _template_dip(df: pd.DataFrame) -> str:
     return "\n\n".join(lines)
 
 
+def _template_compounders(df: pd.DataFrame) -> str:
+    top = df.head(3)
+    lines = [
+        f"{len(df)} businesses passed the quality checks: high return on "
+        "equity, real operating margins, growing revenue, manageable debt."
+    ]
+    for sym, r in top.iterrows():
+        lines.append(
+            f"**{r.get('name', sym)}** ({sym}, {r.get('Sector') or 'n/a'}) "
+            f"earns {_fmt(r.get('ROE %'), '%')} on equity with "
+            f"{_fmt(r.get('Op margin %'), '%')} operating margins and "
+            f"revenue growing {_fmt(r.get('Rev growth %'), '%')}."
+        )
+    lines.append(
+        "Quality usually costs money - none of these are necessarily "
+        "cheap, and paying too much for excellence is its own mistake. "
+        "This is information, not advice."
+    )
+    return "\n\n".join(lines)
+
+
+def _template_value(df: pd.DataFrame) -> str:
+    top = df.head(3)
+    lines = [
+        f"{len(df)} profitable companies are priced cheaply relative to "
+        "earnings and free cash flow:"
+    ]
+    for sym, r in top.iterrows():
+        lines.append(
+            f"**{r.get('name', sym)}** ({sym}, {r.get('Sector') or 'n/a'}) "
+            f"trades on a forward P/E of "
+            f"{r['Fwd P/E']:.1f} with a free-cash-flow yield of "
+            f"{_fmt(r.get('FCF yield %'), '%')}, "
+            f"{_fmt(r.get('Off 52w high %'), '%')} from its 52-week high."
+            if pd.notna(r.get("Fwd P/E")) else
+            f"**{r.get('name', sym)}** ({sym}) screens as cheap on cash flow."
+        )
+    lines.append(
+        "Cheapness needs a reason - sometimes the market is wrong, often "
+        "it isn't. Read why each one is unloved before forming a view. "
+        "This is information, not advice."
+    )
+    return "\n\n".join(lines)
+
+
 _LABELS = {
-    "bargains": "Quality large caps trading well below their highs",
-    "falls": "Large caps with the sharpest falls in the past 5 days",
-    "momentum": "Large caps with the strongest 6-month momentum, trend intact",
+    "bargains": "Quality stocks trading well below their highs",
+    "falls": "Stocks with the sharpest falls in the past 5 days",
+    "momentum": "Stocks with the strongest 6-month momentum, trend intact",
     "dip": "Uptrend stocks with a short-term oversold pullback",
+    "compounders": "Long-term quality compounders (high ROE, margins, growth)",
+    "value": "Deep value - profitable businesses priced cheaply",
 }
 
 _TEMPLATES = {
@@ -170,17 +217,22 @@ _TEMPLATES = {
     "falls": _template_falls,
     "momentum": _template_momentum,
     "dip": _template_dip,
+    "compounders": _template_compounders,
+    "value": _template_value,
 }
 
 
-def summarise(df: pd.DataFrame, kind: str) -> tuple[str, bool]:
-    """kind: one of _LABELS keys. Returns (markdown_text, used_real_ai)."""
+def summarise(df: pd.DataFrame, kind: str, scope: str = "") -> tuple[str, bool]:
+    """kind: one of _LABELS keys; scope: e.g. 'Large caps' / 'Mid caps'.
+    Returns (markdown_text, used_real_ai)."""
     if df is None or df.empty:
         return "Nothing passed the screen today.", False
 
     cols = [c for c in df.columns if c not in ("region",)]
     table_text = df.head(10)[cols].to_string()
     label = _LABELS.get(kind, kind)
+    if scope:
+        label = f"{label} - {scope}"
 
     ai = _claude_summary(table_text, label) or _deepseek_summary(table_text, label)
     if ai:
