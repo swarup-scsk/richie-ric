@@ -9,6 +9,7 @@ Run:  python -m streamlit run app.py
 """
 
 import datetime as dt
+import random
 
 import pandas as pd
 import plotly.express as px
@@ -138,6 +139,31 @@ PAGE_INCOME = "💰 Income & History"
 PAGES = [PAGE_WELCOME, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
          PAGE_HUNT, PAGE_INCOME]
 
+# A short pause before the numbers: this app is for patient, informed
+# decisions, not impulse trading. Shown once per browser session.
+GROUNDING_QUOTES = [
+    {
+        "words": "The most important quality for an investor is temperament, not intellect.",
+        "author": "Warren Buffett",
+        "reflection": "Take your time. A calm decision is usually a better decision.",
+    },
+    {
+        "words": "Know what you own, and know why you own it.",
+        "author": "Peter Lynch",
+        "reflection": "Use the app to understand the facts before you act elsewhere.",
+    },
+    {
+        "words": "The four most dangerous words in investing are: ‘This time it’s different.’",
+        "author": "John Templeton",
+        "reflection": "Be curious about a story, but keep a healthy respect for risk.",
+    },
+    {
+        "words": "The individual investor should act consistently as an investor and not as a speculator.",
+        "author": "Benjamin Graham",
+        "reflection": "Focus on what you own, its value, and the long term—not the noise of today.",
+    },
+]
+
 # Curated list shown as "Most held on Trading 212" (no public API for this;
 # edit freely - name: Yahoo symbol).
 MOST_HELD = [
@@ -166,6 +192,24 @@ if "symbol" in st.query_params:
 
 if "page" not in st.session_state:
     st.session_state["page"] = PAGE_WELCOME
+
+if "grounding_quote" not in st.session_state:
+    st.session_state["grounding_quote"] = random.choice(GROUNDING_QUOTES)
+
+
+@st.dialog("A quick investing reminder")
+def show_grounding_quote():
+    quote = st.session_state["grounding_quote"]
+    st.markdown(f"> {quote['words']}")
+    st.caption(f"— {quote['author']}")
+    st.info(quote["reflection"])
+    if st.button("Continue calmly", type="primary"):
+        st.session_state["grounding_quote_seen"] = True
+        st.rerun()
+
+
+if not st.session_state.get("grounding_quote_seen", False):
+    show_grounding_quote()
 
 
 # ---------- cached data access ----------
