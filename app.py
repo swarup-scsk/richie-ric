@@ -689,9 +689,22 @@ elif page == PAGE_PORTFOLIO:
         table = df_pos.copy()
         table["Research"] = table["Yahoo"].map(
             lambda s: research_link(s) if s != "unmapped" else None)
+
+        # Analyst target (in each instrument's own currency, matching
+        # 'Price now' and 'Avg buy price') -> two upside views.
+        with st.spinner("Adding analyst upside..."):
+            targets = table["Yahoo"].map(
+                lambda s: profile(s).get("targetMeanPrice")
+                if s != "unmapped" else None)
+        table["Upside %"] = [((t - p) / p * 100) if t and p else None
+                             for t, p in zip(targets, table["Price now"])]
+        table["Upside vs buy %"] = [((t - b) / b * 100) if t and b else None
+                                    for t, b in zip(targets, table["Avg buy price"])]
+
         display_cols = ["Name", "Research", "Shares", "Avg buy price",
                         "Price now", "Today", "Worth now", "You paid",
-                        "Gain/Loss", "Gain/Loss %"]
+                        "Gain/Loss", "Gain/Loss %", "Upside %",
+                        "Upside vs buy %"]
         table = table[display_cols]
 
         def colour_pnl(v):
@@ -705,8 +718,10 @@ elif page == PAGE_PORTFOLIO:
                 "Price now": "{:,.2f}", "Today": "{:+.2f}%",
                 "Worth now": "£{:,.2f}", "You paid": "£{:,.2f}",
                 "Gain/Loss": "£{:+,.2f}", "Gain/Loss %": "{:+.1f}%",
+                "Upside %": "{:+.1f}%", "Upside vs buy %": "{:+.1f}%",
             }, na_rep="-")
-            .map(colour_pnl, subset=["Today", "Gain/Loss", "Gain/Loss %"]),
+            .map(colour_pnl, subset=["Today", "Gain/Loss", "Gain/Loss %",
+                                     "Upside %", "Upside vs buy %"]),
             use_container_width=True, hide_index=True,
             column_config={
                 "Research": st.column_config.LinkColumn(
