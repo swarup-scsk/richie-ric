@@ -925,15 +925,20 @@ elif page == PAGE_RESEARCH:
     st.divider()
 
     def metrics_table(pairs: list) -> pd.DataFrame:
-        """pairs: list of (display_name, yahoo_symbol)."""
+        """pairs: list of (display_name, yahoo_symbol) or
+        (display_name, yahoo_symbol, avg_buy_price). When an average buy
+        price is supplied, an 'Upside vs buy %' column is added: the analyst
+        target measured against what you actually paid, not today's price."""
         rows = []
-        for disp, sym in pairs:
+        for item in pairs:
+            disp, sym = item[0], item[1]
+            buy = item[2] if len(item) > 2 else None
             q = quote(sym)
             pr = profile(sym)
             last, prev = q.get("last_price"), q.get("previous_close")
             tgt = pr.get("targetMeanPrice")
             lo, hi = pr.get("fiftyTwoWeekLow"), pr.get("fiftyTwoWeekHigh")
-            rows.append({
+            row = {
                 # URL carries the display name after &n= so the link column
                 # can show the company name as the clickable text
                 "Company": f"{research_link(sym)}&n={disp}",
@@ -944,7 +949,10 @@ elif page == PAGE_RESEARCH:
                 "52w range": f"{lo:,.0f} - {hi:,.0f}" if lo and hi else "-",
                 "Analyst target": tgt,
                 "Upside %": ((tgt - last) / last * 100) if tgt and last else None,
-            })
+            }
+            if buy:
+                row["Upside vs buy %"] = ((tgt - buy) / buy * 100) if tgt and buy else None
+            rows.append(row)
         return pd.DataFrame(rows)
 
     def render_metrics_table(df: pd.DataFrame):
@@ -953,12 +961,17 @@ elif page == PAGE_RESEARCH:
                 return ""
             return f"color: {GREEN}" if v >= 0 else f"color: {RED}"
 
+        fmt = {
+            "Price now": "{:,.2f}", "Today %": "{:+.2f}%",
+            "P/E": "{:.1f}", "Div yield %": "{:.2f}%",
+            "Analyst target": "{:,.2f}", "Upside %": "{:+.1f}%",
+            "Upside vs buy %": "{:+.1f}%",
+        }
+        fmt = {k: v for k, v in fmt.items() if k in df.columns}
+        colour_cols = [c for c in ["Today %", "Upside %", "Upside vs buy %"]
+                       if c in df.columns]
         st.dataframe(
-            df.style.format({
-                "Price now": "{:,.2f}", "Today %": "{:+.2f}%",
-                "P/E": "{:.1f}", "Div yield %": "{:.2f}%",
-                "Analyst target": "{:,.2f}", "Upside %": "{:+.1f}%",
-            }, na_rep="-").map(colour, subset=["Today %", "Upside %"]),
+            df.style.format(fmt, na_rep="-").map(colour, subset=colour_cols),
             use_container_width=True, hide_index=True,
             column_config={
                 "Company": st.column_config.LinkColumn(
@@ -968,7 +981,8 @@ elif page == PAGE_RESEARCH:
         )
 
     st.markdown("### Your top 50 holdings at a glance")
-    top50 = [(r["Name"], r["Yahoo"]) for _, r in df_pos.head(50).iterrows()
+    top50 = [(r["Name"], r["Yahoo"], r["Avg buy price"])
+             for _, r in df_pos.head(50).iterrows()
              if r["Yahoo"] != "unmapped"] if not df_pos.empty else []
     if top50:
         with st.spinner("Gathering numbers for your top holdings..."):
