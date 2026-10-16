@@ -169,7 +169,7 @@ def screen_bargains(metrics: pd.DataFrame, universe: pd.DataFrame,
     (5-day > -12%). Stage 2 (slow): fundamentals for the shortlist; keep
     profitable names; score = analyst upside + cheapness + discount depth.
     """
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     stage1 = m[(m["Off 52w high %"] <= -15) & (m["5-day %"] > -12)]
     stage1 = stage1.sort_values("Off 52w high %").head(shortlist_size)
     if stage1.empty:
@@ -194,7 +194,7 @@ def screen_bargains(metrics: pd.DataFrame, universe: pd.DataFrame,
 def screen_recent_falls(metrics: pd.DataFrame, universe: pd.DataFrame,
                         top_n: int = 15) -> pd.DataFrame:
     """Screener 2: the sharpest fallers over the past 5 trading days."""
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     falls = m.sort_values("5-day %").head(top_n).copy()
     falls["Oversold?"] = falls["RSI"].map(
         lambda r: "Yes (RSI<30)" if pd.notna(r) and r < 30 else "")
@@ -205,7 +205,7 @@ def screen_momentum(metrics: pd.DataFrame, universe: pd.DataFrame,
                     top_n: int = 15) -> pd.DataFrame:
     """Screener 3: momentum leaders - strongest 6-month performers whose
     long-term trend is intact (above the 200-day average)."""
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     cand = m[(m["Vs 200d avg %"] > 0) & m["6-month %"].notna()]
     return cand.sort_values("6-month %", ascending=False).head(top_n)
 
@@ -215,7 +215,7 @@ def screen_dip_uptrend(metrics: pd.DataFrame, universe: pd.DataFrame,
     """Screener 4: short, sharp pullbacks WITHIN a healthy long-term
     uptrend - above the 200-day average, positive 6-month return, but
     RSI under 35 right now."""
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     cand = m[(m["Vs 200d avg %"] > 0)
              & (m["RSI"] < 35)
              & (m["6-month %"].fillna(0) > 0)]
@@ -233,7 +233,7 @@ def screen_compounders(metrics: pd.DataFrame, universe: pd.DataFrame,
     equity, real margins, growing revenue, and manageable debt.
     Score = 40% ROE + 30% margin + 30% growth (each capped, transparent).
     """
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     stage1 = m[m["Vs 200d avg %"] > 0].sort_values(
         "6-month %", ascending=False).head(shortlist_size)
     if stage1.empty:
@@ -265,7 +265,7 @@ def screen_deep_value(metrics: pd.DataFrame, universe: pd.DataFrame,
     flow, and aren't drowning in debt.
     Score = 40% earnings cheapness + 40% FCF yield + 20% discount depth.
     """
-    m = metrics.join(universe.set_index("symbol"))
+    m = metrics.join(universe.set_index("symbol"), how="inner")
     stage1 = m[(m["Off 52w high %"] <= -15) & (m["5-day %"] > -10)]
     stage1 = stage1.sort_values("Off 52w high %").head(shortlist_size)
     if stage1.empty:

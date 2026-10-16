@@ -967,12 +967,12 @@ elif page == PAGE_RESEARCH:
             },
         )
 
-    st.markdown("### Your top 10 holdings at a glance")
-    top10 = [(r["Name"], r["Yahoo"]) for _, r in df_pos.head(10).iterrows()
+    st.markdown("### Your top 50 holdings at a glance")
+    top50 = [(r["Name"], r["Yahoo"]) for _, r in df_pos.head(50).iterrows()
              if r["Yahoo"] != "unmapped"] if not df_pos.empty else []
-    if top10:
+    if top50:
         with st.spinner("Gathering numbers for your top holdings..."):
-            render_metrics_table(metrics_table(top10))
+            render_metrics_table(metrics_table(top50))
     else:
         st.info("No holdings to show yet.")
 
