@@ -11,3 +11,6 @@ venv/
 # OS/editor
 .DS_Store
 Thumbs.db
+
+# Personal trading plan (stops, buy zones) - keep local
+trading_plan.json

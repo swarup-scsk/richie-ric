@@ -10,6 +10,7 @@ Run:  python -m streamlit run app.py
 
 import datetime as dt
 import random
+import time
 
 import pandas as pd
 import plotly.express as px
@@ -19,6 +20,7 @@ import streamlit as st
 import ai_summary
 import screeners
 import t212_client as t212
+import today_page
 import yahoo_data as yd
 
 st.set_page_config(page_title="Richie Ric | My Portfolio", page_icon="📊", layout="wide")
@@ -131,12 +133,13 @@ px.defaults.color_discrete_sequence = [
 ]
 
 PAGE_WELCOME = "🏠 Welcome"
+PAGE_TODAY = "🎯 Today"
 PAGE_PORTFOLIO = "📈 My Portfolio"
 PAGE_DIVERSIFY = "🧩 Diversification"
 PAGE_RESEARCH = "🔬 Research a Stock"
 PAGE_HUNT = "🔍 Bargain Hunt"
 PAGE_INCOME = "💰 Income & History"
-PAGES = [PAGE_WELCOME, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
+PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
          PAGE_HUNT, PAGE_INCOME]
 
 # A short pause before the numbers: this app is for patient, informed
@@ -220,12 +223,12 @@ if not st.session_state.get("grounding_quote_seen", False):
 # Public market data: long TTLs + persist="disk" so it survives restarts.
 # The sidebar refresh button clears everything on demand.
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=55, show_spinner=False)
 def positions(key, secret, env):
     return t212.get_positions(key, secret, env)
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=55, show_spinner=False)
 def cash(key, secret, env):
     return t212.get_account_cash(key, secret, env)
 
@@ -259,7 +262,7 @@ def instrument_lookup(key, secret, env) -> dict:
         return {}
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def quote(symbol: str):
     return yd.get_quote(symbol)
 
@@ -418,6 +421,21 @@ else:
 if st.sidebar.button("🔄 Get the latest data"):
     st.cache_data.clear()
     st.rerun()
+
+# Auto-refresh: a tiny fragment re-runs the whole app every 60s while the
+# toggle is on. Caches (55-60s) keep Trading 212 and Yahoo calls in limits.
+auto = st.sidebar.toggle("⏱️ Auto-refresh every 60s", key="auto_refresh")
+st.session_state["_last_full_run"] = time.time()
+if auto and hasattr(st, "fragment"):
+    @st.fragment(run_every=60)
+    def _auto_tick():
+        if time.time() - st.session_state.get("_last_full_run", 0) >= 55:
+            st.rerun()
+    _auto_tick()
+    st.sidebar.caption(f"Last refresh {dt.datetime.now():%H:%M:%S}")
+elif auto:
+    st.sidebar.caption("Auto-refresh needs Streamlit 1.37 or newer: run "
+                       "pip install -U streamlit.")
 
 if st.sidebar.button("🔑 Configure key"):
     st.session_state["show_gate"] = True
@@ -605,6 +623,8 @@ if page == PAGE_WELCOME:
 
     st.markdown("### What's inside")
     st.markdown(
+        "**🎯 Today** - alerts against your plan: stops, buy zones, "
+        "concentration and upcoming results.\n\n"
         "**📈 My Portfolio** - what you own, what you paid, how it's doing.\n\n"
         "**🧩 Diversification** - your money by holding, industry, and "
         "stocks vs funds.\n\n"
@@ -636,6 +656,12 @@ if page == PAGE_WELCOME:
         st.session_state["page"] = PAGE_PORTFOLIO
 
     st.button("See my portfolio →", type="primary", on_click=_go_portfolio)
+
+
+# ---------- Page: Today ----------
+
+elif page == PAGE_TODAY:
+    today_page.render(df_pos, total, free, quote, research_link)
 
 
 # ---------- Page: My Portfolio ----------

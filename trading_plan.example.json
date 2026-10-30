@@ -1,0 +1,13 @@
+{
+  "_readme": "Example plan. Copy to trading_plan.json and edit. Levels use each Yahoo symbol's own units: pence for .L, euros for .PA/.DE, dollars for US.",
+  "limits": {"single_stock_max_pct": 10, "max_trade_pct": 5, "asset_class_max_pct": {"gold": 15}},
+  "holdings": {
+    "AAPL": {"view": "Hold", "add_below": 200, "stop": 180, "note": "Example rule"}
+  },
+  "watchlist": [
+    {"symbol": "AIR.PA", "name": "Airbus", "buy_below": 185, "stop": 168, "note": "Example buy zone"}
+  ],
+  "events": [
+    {"date": "2026-11-05", "event": "Bank of England rate decision", "gap_risk": "Medium"}
+  ]
+}
