@@ -17,6 +17,8 @@ import os
 import pandas as pd
 import streamlit as st
 
+import portfolio_facts
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN_PATH = os.path.join(HERE, "trading_plan.json")
 EXAMPLE_PATH = os.path.join(HERE, "trading_plan.example.json")
@@ -93,7 +95,8 @@ def _alert(kind: str, text: str):
     getattr(st, kind)(text)
 
 
-def render(df_pos: pd.DataFrame, total, free, quote, research_link):
+def render(df_pos: pd.DataFrame, total, free, quote, research_link,
+           profile=None):
     plan, is_example = load_plan()
     limits = plan.get("limits", {})
     hold_rules = plan.get("holdings", {})
@@ -256,4 +259,11 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link):
     else:
         st.caption("No events in your plan for the next three weeks.")
 
-    st.caption("Information, not financial advice.")
+    # ---------- portfolio check (deterministic facts engine) ----------
+    if profile is not None:
+        st.divider()
+        facts = portfolio_facts.build_facts(df_pos, plan, total, free,
+                                            quote, profile)
+        portfolio_facts.render_facts(facts)
+    else:
+        st.caption("Information, not financial advice.")

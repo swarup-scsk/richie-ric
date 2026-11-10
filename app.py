@@ -661,7 +661,7 @@ if page == PAGE_WELCOME:
 # ---------- Page: Today ----------
 
 elif page == PAGE_TODAY:
-    today_page.render(df_pos, total, free, quote, research_link)
+    today_page.render(df_pos, total, free, quote, research_link, profile)
 
 
 # ---------- Page: My Portfolio ----------
