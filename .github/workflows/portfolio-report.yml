@@ -1,0 +1,65 @@
+name: Portfolio report
+
+# Emails a PDF portfolio report before the UK open (07:00 London) and before
+# the US open (13:00 London), Monday to Friday. GitHub cron is UTC only, so we
+# fire at both the GMT and BST candidate times and let build_report.py's gate
+# proceed only when it is actually 07:00 or 13:00 in London (it exits quietly
+# otherwise). A manual "Run workflow" button is provided for testing.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1-5"   # 07:00 London during BST
+    - cron: "0 7 * * 1-5"   # 07:00 London during GMT
+    - cron: "0 12 * * 1-5"  # 13:00 London during BST
+    - cron: "0 13 * * 1-5"  # 13:00 London during GMT
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run now regardless of the time gate"
+        type: boolean
+        default: true
+      skip_email:
+        description: "Build the PDF but do not send email"
+        type: boolean
+        default: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements-report.txt
+
+      - name: Write trading plan from secret
+        env:
+          TRADING_PLAN_JSON: ${{ secrets.TRADING_PLAN_JSON }}
+        run: printf '%s' "$TRADING_PLAN_JSON" > trading_plan.json
+
+      - name: Build and send report
+        env:
+          TRADING212_API_KEY: ${{ secrets.TRADING212_API_KEY }}
+          TRADING212_API_SECRET: ${{ secrets.TRADING212_API_SECRET }}
+          ENVIRONMENT: ${{ secrets.ENVIRONMENT || 'live' }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_USER: swarupkkar@gmail.com
+          REPORT_TO: swarup001@gmail.com
+          REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
+          REPORT_SKIP_EMAIL: ${{ (github.event_name == 'workflow_dispatch' && inputs.skip_email) && '1' || '' }}
+        run: python build_report.py
+
+      - name: Keep PDF as a private artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-report
+          path: out/*.pdf
+          retention-days: 14
+          if-no-files-found: ignore

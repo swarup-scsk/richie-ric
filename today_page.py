@@ -50,45 +50,12 @@ def load_plan() -> tuple[dict, bool]:
         return {}, is_example
 
 
-def _pct(a, b):
-    return (a - b) / b * 100 if a is not None and b else None
-
-
-def _holding_status(price, rule: dict) -> tuple[str, str]:
-    """Status of a held position against its plan levels."""
-    if price is None:
-        return "No price", "info"
-    stop = rule.get("stop")
-    if stop and price <= stop:
-        return "Stop hit: sell per plan", "error"
-    if stop and _pct(price, stop) <= NEAR_PCT:
-        return "Near stop", "warning"
-    trim = rule.get("trim_above")
-    if trim and price >= trim:
-        return "Trim zone", "success"
-    add = rule.get("add_below")
-    if add and price <= add:
-        return "Add zone", "success"
-    if add and _pct(price, add) <= NEAR_PCT:
-        return "Near add zone", "info"
-    return "On plan", "info"
-
-
-def _watch_status(price, rule: dict) -> tuple[str, str]:
-    """Status of a watchlist stock against its buy plan."""
-    if price is None:
-        return "No price", "info"
-    stop = rule.get("stop")
-    if stop and price <= stop:
-        return "Below stop: plan void", "error"
-    b1, b2 = rule.get("buy_below"), rule.get("buy_below_2")
-    if b2 and price <= b2:
-        return "Second buy zone", "success"
-    if b1 and price <= b1:
-        return "Buy zone", "success"
-    if b1 and _pct(price, b1) <= NEAR_PCT:
-        return "Near buy zone", "warning"
-    return "Waiting", "info"
+# Plan-matching logic now lives in portfolio_facts (shared with the batch
+# report) so the two can never drift. These aliases keep the code below
+# unchanged.
+_pct = portfolio_facts.pct
+_holding_status = portfolio_facts.holding_status
+_watch_status = portfolio_facts.watch_status
 
 
 def _alert(kind: str, text: str):

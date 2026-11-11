@@ -7,10 +7,18 @@ manual research, not predictions.
 
 import io
 import re
+import time
+from pathlib import Path
 
 import pandas as pd
 import requests
 import yfinance as yf
+
+# On some Windows/corporate setups, yfinance's default user-cache location is
+# not writable. Keep its tiny cookie/timezone database beside this app instead.
+YF_CACHE_DIR = Path(__file__).resolve().parent / ".yfinance-cache"
+YF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+yf.cache.set_cache_location(str(YF_CACHE_DIR))
 
 # (url, region, cap tier, symbol cleaner name)
 WIKI_SOURCES = {
@@ -24,6 +32,11 @@ WIKI_SOURCES = {
 }
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (portfolio dashboard; personal use)"}
+
+# Yahoo becomes unreliable when asked for the whole universe at once. Smaller
+# batches are much less likely to be throttled or return an empty response.
+PRICE_BATCH_SIZE = 50
+PRICE_RETRIES = 2
 
 
 def _pick_table(tables: list, min_rows: int = 30):
@@ -92,16 +105,77 @@ def get_universe() -> pd.DataFrame:
     return uni
 
 
+def _close_prices(data: pd.DataFrame | None) -> pd.DataFrame:
+    """Extract closing prices from either of yfinance's table shapes."""
+    if data is None or data.empty:
+        return pd.DataFrame()
+    if isinstance(data.columns, pd.MultiIndex):
+        if "Close" not in data.columns.get_level_values(0):
+            return pd.DataFrame(index=data.index)
+        return data["Close"]
+    if "Close" not in data.columns:
+        return pd.DataFrame(index=data.index)
+    close = data["Close"]
+    return close.to_frame() if isinstance(close, pd.Series) else close
+
+
 def download_prices(symbols: list) -> pd.DataFrame:
-    """One year of daily closes, columns = symbols. Failures dropped."""
-    data = yf.download(symbols, period="1y", interval="1d",
-                       auto_adjust=True, progress=False, threads=True)
-    close = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
-    return close.dropna(axis=1, how="all")
+    """One year of daily closes, columns = symbols.
+
+    Yahoo Finance is an unofficial source and can reject very large requests.
+    Downloading a few dozen symbols at a time, with one retry, is slower on a
+    cold cache but makes the daily screener materially more reliable.
+    """
+    symbols = list(dict.fromkeys(s for s in symbols if s))
+    batches = [symbols[i:i + PRICE_BATCH_SIZE]
+               for i in range(0, len(symbols), PRICE_BATCH_SIZE)]
+    closes = []
+    failed_batches = 0
+
+    for batch in batches:
+        close = pd.DataFrame()
+        for attempt in range(PRICE_RETRIES):
+            try:
+                data = yf.download(
+                    batch, period="1y", interval="1d", auto_adjust=True,
+                    progress=False, threads=True, timeout=20,
+                )
+                close = _close_prices(data).dropna(axis=1, how="all")
+                if not close.empty:
+                    break
+            except Exception:
+                # The retry below is deliberate: transient Yahoo failures are
+                # common, but the app should not expose a raw stack trace.
+                pass
+            if attempt < PRICE_RETRIES - 1:
+                time.sleep(1)
+        if close.empty:
+            failed_batches += 1
+        else:
+            closes.append(close)
+
+    if not closes:
+        raise RuntimeError(
+            "Yahoo Finance did not return any price data. Check your internet "
+            "connection, then try again in a minute. If you are on a work "
+            "network, make sure a stale web-proxy setting is not blocking it."
+        )
+
+    combined = pd.concat(closes, axis=1)
+    combined = combined.loc[:, ~combined.columns.duplicated()].sort_index()
+    combined.attrs["requested_symbols"] = len(symbols)
+    combined.attrs["loaded_symbols"] = combined.shape[1]
+    combined.attrs["failed_batches"] = failed_batches
+    return combined
 
 
 def price_metrics(close: pd.DataFrame) -> pd.DataFrame:
     """Per-symbol: last price, % off 52w high, 5d %, RSI14, % vs 200d MA."""
+    if close is None or close.empty:
+        raise ValueError(
+            "No usable price data was returned by Yahoo Finance. Please try "
+            "the screener again shortly."
+        )
     close = close.ffill()
     latest = close.iloc[-1]
     off_high = (latest / close.max() - 1) * 100

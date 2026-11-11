@@ -48,6 +48,51 @@ _SUFFIX_COUNTRY = {
 
 _SEV_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
+# ---- plan-matching helpers (shared by the Today page and the batch report) ----
+# Price levels are in each stock's own Yahoo quote units (pence for .L etc.).
+PLAN_NEAR_PCT = 3.0   # "near" a level = within this % of it
+
+
+def pct(a, b):
+    return (a - b) / b * 100 if a is not None and b else None
+
+
+def holding_status(price, rule: dict, near_pct: float = PLAN_NEAR_PCT):
+    """Status of a HELD position against its plan levels -> (label, severity)."""
+    if price is None:
+        return "No price", "info"
+    stop = rule.get("stop")
+    if stop and price <= stop:
+        return "Stop hit: sell per plan", "error"
+    if stop and pct(price, stop) <= near_pct:
+        return "Near stop", "warning"
+    trim = rule.get("trim_above")
+    if trim and price >= trim:
+        return "Trim zone", "success"
+    add = rule.get("add_below")
+    if add and price <= add:
+        return "Add zone", "success"
+    if add and pct(price, add) <= near_pct:
+        return "Near add zone", "info"
+    return "On plan", "info"
+
+
+def watch_status(price, rule: dict, near_pct: float = PLAN_NEAR_PCT):
+    """Status of a WATCHLIST stock against its buy plan -> (label, severity)."""
+    if price is None:
+        return "No price", "info"
+    stop = rule.get("stop")
+    if stop and price <= stop:
+        return "Below stop: plan void", "error"
+    b1, b2 = rule.get("buy_below"), rule.get("buy_below_2")
+    if b2 and price <= b2:
+        return "Second buy zone", "success"
+    if b1 and price <= b1:
+        return "Buy zone", "success"
+    if b1 and pct(price, b1) <= near_pct:
+        return "Near buy zone", "warning"
+    return "Waiting", "info"
+
 
 def _is_fund(name: str) -> bool:
     n = (name or "").lower()
