@@ -32,6 +32,8 @@ SECTOR_WARN, SECTOR_HIGH = 30.0, 40.0
 GEO_WARN = 60.0                   # one country as % of account
 CASH_WARN, CASH_HIGH = 25.0, 40.0
 DRAWDOWN_WARN, DRAWDOWN_HIGH = -20.0, -35.0   # Gain/Loss % from cost
+MIN_WEIGHT_FOR_FINDING = 0.75   # ignore per-holding flags below this % of account
+DRAWDOWN_MAX = 8                # cap the number of drawdown cards
 
 FUND_HINTS = ("ishares", "vanguard", "invesco", "wisdomtree", "global x",
               "franklin", "xtrackers", "spdr", "amundi", "lyxor", "etf",
@@ -254,20 +256,28 @@ def build_facts(df_pos: pd.DataFrame, plan: dict, total, free,
                 f"Above your {gold_max:.0f}% limit for gold.",
                 {"weight_pct": round(gold_w, 1), "limit": gold_max}))
 
-    # ---- drawdowns from cost ----
+    # ---- drawdowns from cost (only for positions that actually move the
+    # needle, worst first, capped - a big loss on a 0.1% lot is noise) ----
+    dd = []
     for _, r in hold.iterrows():
-        gl = r["Gain/Loss %"]
-        if gl is not None and pd.notna(gl) and gl <= DRAWDOWN_WARN:
-            sev = "high" if gl <= DRAWDOWN_HIGH else "medium"
-            off = r["Off 52w high %"]
-            off_txt = (f" and {off:.0f}% below its 52-week high"
-                       if off is not None and pd.notna(off) else "")
-            facts["findings"].append(_finding(
-                "Drawdown", r["Name"], sev,
-                f"{r['Name']} is down {gl:.0f}% on what you paid",
-                f"It is {r['Weight %']:.1f}% of your account{off_txt}. A loss "
-                "is not a verdict, but a deep one is worth a reason check.",
-                {"gain_loss_pct": round(float(gl), 1)}))
+        gl, w = r["Gain/Loss %"], r["Weight %"]
+        if gl is None or pd.isna(gl) or gl > DRAWDOWN_WARN:
+            continue
+        if w is None or pd.isna(w) or w < MIN_WEIGHT_FOR_FINDING:
+            continue
+        dd.append((float(gl), float(w), r))
+    dd.sort(key=lambda x: x[0])   # most negative first
+    for gl, w, r in dd[:DRAWDOWN_MAX]:
+        sev = "high" if gl <= DRAWDOWN_HIGH else "medium"
+        off = r["Off 52w high %"]
+        off_txt = (f" and {off:.0f}% below its 52-week high"
+                   if off is not None and pd.notna(off) else "")
+        facts["findings"].append(_finding(
+            "Drawdown", r["Name"], sev,
+            f"{r['Name']} is down {gl:.0f}% on what you paid",
+            f"It is {w:.1f}% of your account{off_txt}. A loss is not a "
+            "verdict, but a deep one is worth a reason check.",
+            {"gain_loss_pct": round(gl, 1), "weight_pct": round(w, 1)}))
 
     # ---- stock vs fund mix (informational) ----
     fund_w = by_type.get("Fund", 0.0)
@@ -284,6 +294,12 @@ def build_facts(df_pos: pd.DataFrame, plan: dict, total, free,
 
     facts["findings"].sort(key=lambda f: _SEV_RANK.get(f["severity"], 9))
     return facts
+
+
+def actionable_count(facts: dict) -> int:
+    """Number of high/medium findings, for the Today-page headline tally."""
+    return sum(1 for f in facts.get("findings", [])
+               if f["severity"] in ("high", "medium"))
 
 
 # ---------------------------------------------------------------- rendering

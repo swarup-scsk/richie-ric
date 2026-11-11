@@ -168,6 +168,15 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
                                f"**{d:%a %d %b}**: {e.get('event', '')}. "
                                "Decide now whether to hold through it."))
 
+    # ---------- portfolio check facts (built here so the headline tally can
+    # include them; the cards are rendered lower down) ----------
+    facts = None
+    fact_count = 0
+    if profile is not None:
+        facts = portfolio_facts.build_facts(df_pos, plan, total, free,
+                                            quote, profile)
+        fact_count = portfolio_facts.actionable_count(facts)
+
     # ---------- headline ----------
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("ISA value", f"£{base:,.0f}" if base else "n/a")
@@ -176,7 +185,8 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
               delta=f"{day_total / base * 100:+.2f}%" if day_total is not None and base else None,
               help="Estimated from each holding's move since yesterday's close.")
     c3.metric("Cash free", f"£{free:,.0f}" if free is not None else "n/a")
-    c4.metric("Things to look at", len([a for a in alerts if a[0] != "info"]))
+    c4.metric("Things to look at",
+              len([a for a in alerts if a[0] != "info"]) + fact_count)
 
     # ---------- alerts ----------
     st.markdown("#### Needs attention")
@@ -226,11 +236,9 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
     else:
         st.caption("No events in your plan for the next three weeks.")
 
-    # ---------- portfolio check (deterministic facts engine) ----------
-    if profile is not None:
+    # ---------- portfolio check (facts built above, rendered here) ----------
+    if facts is not None:
         st.divider()
-        facts = portfolio_facts.build_facts(df_pos, plan, total, free,
-                                            quote, profile)
         portfolio_facts.render_facts(facts)
     else:
         st.caption("Information, not financial advice.")
