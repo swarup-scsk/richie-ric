@@ -28,21 +28,49 @@ def _daily_ideas(held_key: tuple):
     return report_ideas.build_ideas(held=set(held_key), top_n=20)
 
 
+# one colour per strategy (matches the PDF report) so a tag is a visual cue
+_TAG_COLOR = {
+    "Bargain": "#0E7C86", "Deep value": "#0F7B3F",
+    "Quality compounder": "#3F3FA3", "Momentum": "#C2600A",
+    "Dip in uptrend": "#1F6FEB", "Sharp fall": "#B3261E",
+}
+_SELL_RED, _BUY_GREEN = "#B3261E", "#0F7B3F"
+_TH = ("padding:6px;border-bottom:2px solid #00C389;text-align:left;"
+       "font-weight:700;")
+_TD = "padding:6px;vertical-align:top;"
+
+
+def _tags_html(tags):
+    sep = " <span style='color:#C8CDD3;'>&middot;</span> "
+    return sep.join(f"<span style='color:{_TAG_COLOR.get(t, '#333')};"
+                    f"font-weight:600;'>{t}</span>" for t in tags)
+
+
 def _render_considerations(cons: dict):
     st.markdown("#### Considerations to evaluate (your call)")
     st.caption("Matched to the stops, trims and buy zones in your plan. "
                "Observations, not recommendations.")
-    for title, items in (("To review for trimming or exit:", cons.get("sell", [])),
-                         ("To review for buying or adding:", cons.get("buy", []))):
-        st.markdown(f"**{title}**")
-        if not items:
-            st.caption("Nothing flagged against your plan.")
-            continue
-        for it in items:
-            st.markdown(
-                f"**{it['subject']}** — {it['status']}  \n"
-                f"<span style='color:#6B7280'>{it['detail']}</span>",
-                unsafe_allow_html=True)
+    sell, buy = cons.get("sell", []), cons.get("buy", [])
+    if not sell and not buy:
+        st.caption("Nothing flagged against your plan today.")
+        return
+    rows = [("Trim / exit", _SELL_RED, it) for it in sell] + \
+           [("Buy / add", _BUY_GREEN, it) for it in buy]
+    h = ["<table style='width:100%;border-collapse:collapse;font-size:13px;'>",
+         f"<tr><th style='{_TH}width:13%;'>Action</th>"
+         f"<th style='{_TH}width:24%;'>Name</th>"
+         f"<th style='{_TH}width:20%;'>Signal</th>"
+         f"<th style='{_TH}'>Detail</th></tr>"]
+    for i, (label, colour, it) in enumerate(rows):
+        bg = "#F6F7F9" if i % 2 else "#FFFFFF"
+        h.append(
+            f"<tr style='background:{bg};'>"
+            f"<td style='{_TD}color:{colour};font-weight:600;'>{label}</td>"
+            f"<td style='{_TD}'>{it['subject']}</td>"
+            f"<td style='{_TD}'>{it['status']}</td>"
+            f"<td style='{_TD}color:#6B7280;'>{it.get('detail', '')}</td></tr>")
+    h.append("</table>")
+    st.markdown("".join(h), unsafe_allow_html=True)
 
 
 def _render_ideas(df_pos, data_ok: bool = True):
@@ -69,20 +97,36 @@ def _render_ideas(df_pos, data_ok: bool = True):
     if not ideas:
         st.info("No idea candidates today.")
         return
-    for it in ideas:
-        tags = " · ".join(it["tags"])
-        held = ("  :green[✓ you already hold this]" if it["held"] else "")
-        price = (f" @ {it['price']:,.2f}"
-                 if isinstance(it.get("price"), (int, float)) else "")
-        st.markdown(
-            f"**{it['name']}**{price} &nbsp;`{tags}`{held}  \n"
-            f"<span style='color:#6B7280'>{it.get('why', '')}</span>",
-            unsafe_allow_html=True)
+    h = ["<table style='width:100%;border-collapse:collapse;font-size:13px;'>",
+         f"<tr><th style='{_TH}width:22%;'>Name</th>"
+         f"<th style='{_TH}width:11%;text-align:right;'>Price</th>"
+         f"<th style='{_TH}width:30%;'>Strategy tags</th>"
+         f"<th style='{_TH}'>Why</th>"
+         f"<th style='{_TH}width:7%;text-align:center;'>Held</th></tr>"]
+    for i, it in enumerate(ideas):
+        bg = "#F6F7F9" if i % 2 else "#FFFFFF"
+        price = (f"{it['price']:,.2f}"
+                 if isinstance(it.get("price"), (int, float)) else "-")
+        held = ("<span style='color:#0F7B3F;font-weight:700;'>&#10003;</span>"
+                if it.get("held") else "")
+        h.append(
+            f"<tr style='background:{bg};'>"
+            f"<td style='{_TD}font-weight:600;'>{it['name']}</td>"
+            f"<td style='{_TD}text-align:right;'>{price}</td>"
+            f"<td style='{_TD}'>{_tags_html(it.get('tags', []))}</td>"
+            f"<td style='{_TD}color:#6B7280;'>{it.get('why', '')}</td>"
+            f"<td style='{_TD}text-align:center;'>{held}</td></tr>")
+    h.append("</table>")
+    st.markdown("".join(h), unsafe_allow_html=True)
+
     used = [t for t in report_ideas.TAG_EXPLAINERS
             if any(t in it["tags"] for it in ideas)]
     with st.expander("What the tags mean"):
         for t in used:
-            st.markdown(f"**{t}.** {report_ideas.TAG_EXPLAINERS[t]}")
+            colour = _TAG_COLOR.get(t, "#333")
+            st.markdown(
+                f"<b style='color:{colour}'>{t}.</b> "
+                f"{report_ideas.TAG_EXPLAINERS[t]}", unsafe_allow_html=True)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN_PATH = os.path.join(HERE, "trading_plan.json")
