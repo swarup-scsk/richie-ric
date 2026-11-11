@@ -96,6 +96,76 @@ def watch_status(price, rule: dict, near_pct: float = PLAN_NEAR_PCT):
     return "Waiting", "info"
 
 
+# plan statuses that count as an action worth considering
+_SELL_STATUSES = {"Stop hit: sell per plan", "Near stop", "Trim zone"}
+_ADD_STATUSES = {"Add zone", "Near add zone"}
+_BUY_STATUSES = {"Buy zone", "Second buy zone", "Near buy zone"}
+
+
+def _level_text(price, level, note):
+    parts = []
+    if price is not None:
+        parts.append(f"Price {price:,.2f}")
+    if level is not None:
+        parts.append(f"your level {level:,.2f}")
+    txt = " vs ".join(parts) if parts else ""
+    if note:
+        txt = f"{txt}. {note}" if txt else note
+    return txt + ("." if txt and not txt.endswith(".") else "")
+
+
+def build_considerations(df_pos, plan: dict, facts: dict, quote) -> dict:
+    """Plan-anchored observations to evaluate, shared by the app and the batch
+    report. Never directives: every item reflects a level the user set."""
+    hold_rules = (plan or {}).get("holdings", {})
+    watch = (plan or {}).get("watchlist", [])
+    sell, buy = [], []
+
+    if df_pos is not None and not df_pos.empty:
+        for _, r in df_pos.iterrows():
+            sym = r["Yahoo"]
+            rule = hold_rules.get(sym)
+            if not rule:
+                continue
+            q = quote(sym) if sym and sym != "unmapped" else {}
+            price = q.get("last_price") or r.get("Price now")
+            label, _ = holding_status(price, rule)
+            note = rule.get("note", "")
+            if label in _SELL_STATUSES:
+                lvl = rule.get("stop") if "stop" in label.lower() \
+                    else rule.get("trim_above")
+                sell.append({"subject": r["Name"], "status": label,
+                             "detail": _level_text(price, lvl, note)})
+            elif label in _ADD_STATUSES:
+                buy.append({"subject": r["Name"] + " (add to holding)",
+                            "status": label,
+                            "detail": _level_text(price, rule.get("add_below"),
+                                                  note)})
+
+    for w in watch:
+        sym = w.get("symbol")
+        price = quote(sym).get("last_price") if sym else None
+        label, _ = watch_status(price, w)
+        if label in _BUY_STATUSES:
+            lvl = w.get("buy_below_2") if "second" in label.lower() \
+                else w.get("buy_below")
+            buy.append({"subject": w.get("name", sym), "status": label,
+                        "detail": _level_text(price, lvl, w.get("note", ""))})
+
+    for f in (facts or {}).get("findings", []):
+        if f["category"] == "Concentration" and "limit" in f.get("metrics", {}):
+            sell.append({"subject": f["subject"],
+                         "status": "Above your single-stock limit",
+                         "detail": f["detail"]})
+
+    free = (facts or {}).get("totals", {}).get("cash_free")
+    if free and free > 0:
+        buy.append({"subject": "Cash available", "status": "Dry powder",
+                    "detail": f"£{free:,.0f} is uninvested and available to "
+                              "deploy against your plan."})
+    return {"sell": sell, "buy": buy}
+
+
 def _is_fund(name: str) -> bool:
     n = (name or "").lower()
     return any(h in n for h in FUND_HINTS)

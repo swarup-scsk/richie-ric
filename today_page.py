@@ -18,6 +18,71 @@ import pandas as pd
 import streamlit as st
 
 import portfolio_facts
+import report_ideas
+
+
+@st.cache_data(ttl=86400, persist="disk", show_spinner=False)
+def _daily_ideas(held_key: tuple):
+    """Screened idea candidates, cached once a day (keyed on current holdings),
+    so the heavy full-universe screen never runs on a 60s auto-refresh."""
+    return report_ideas.build_ideas(held=set(held_key), top_n=20)
+
+
+def _render_considerations(cons: dict):
+    st.markdown("#### Considerations to evaluate (your call)")
+    st.caption("Matched to the stops, trims and buy zones in your plan. "
+               "Observations, not recommendations.")
+    for title, items in (("To review for trimming or exit:", cons.get("sell", [])),
+                         ("To review for buying or adding:", cons.get("buy", []))):
+        st.markdown(f"**{title}**")
+        if not items:
+            st.caption("Nothing flagged against your plan.")
+            continue
+        for it in items:
+            st.markdown(
+                f"**{it['subject']}** — {it['status']}  \n"
+                f"<span style='color:#6B7280'>{it['detail']}</span>",
+                unsafe_allow_html=True)
+
+
+def _render_ideas(df_pos, data_ok: bool = True):
+    st.markdown("#### Ideas to evaluate (screened candidates)")
+    st.caption("Top names from six strategy screens across ~1,300 US, UK and "
+               "EU companies, each tagged. Refreshes once a day. Candidates "
+               "for your own research, not recommendations.")
+    if not data_ok:
+        st.info("Idea candidates need live market data, which isn't reachable "
+                "from here. They populate on the hosted app.")
+        return
+    held_key = tuple(sorted(
+        r["Yahoo"] for _, r in df_pos.iterrows()
+        if r["Yahoo"] != "unmapped")) if (df_pos is not None
+                                          and not df_pos.empty) else ()
+    try:
+        with st.spinner("Screening ~1,300 companies (the first run each day "
+                        "takes a few minutes)..."):
+            ideas = _daily_ideas(held_key)
+    except Exception:
+        st.info("Idea candidates couldn't be generated right now (market data "
+                "unreachable from here). They populate on the hosted app.")
+        return
+    if not ideas:
+        st.info("No idea candidates today.")
+        return
+    for it in ideas:
+        tags = " · ".join(it["tags"])
+        held = ("  :green[✓ you already hold this]" if it["held"] else "")
+        price = (f" @ {it['price']:,.2f}"
+                 if isinstance(it.get("price"), (int, float)) else "")
+        st.markdown(
+            f"**{it['name']}**{price} &nbsp;`{tags}`{held}  \n"
+            f"<span style='color:#6B7280'>{it.get('why', '')}</span>",
+            unsafe_allow_html=True)
+    used = [t for t in report_ideas.TAG_EXPLAINERS
+            if any(t in it["tags"] for it in ideas)]
+    with st.expander("What the tags mean"):
+        for t in used:
+            st.markdown(f"**{t}.** {report_ideas.TAG_EXPLAINERS[t]}")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN_PATH = os.path.join(HERE, "trading_plan.json")
@@ -236,9 +301,16 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
     else:
         st.caption("No events in your plan for the next three weeks.")
 
-    # ---------- portfolio check (facts built above, rendered here) ----------
+    # ---------- portfolio check + considerations + ideas ----------
     if facts is not None:
         st.divider()
         portfolio_facts.render_facts(facts)
+
+        st.divider()
+        cons = portfolio_facts.build_considerations(df_pos, plan, facts, quote)
+        _render_considerations(cons)
+
+        st.divider()
+        _render_ideas(df_pos, facts.get("data_complete", True))
     else:
         st.caption("Information, not financial advice.")

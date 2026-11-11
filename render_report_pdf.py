@@ -171,6 +171,42 @@ def _holdings_table(holdings, ss, story):
     story.append(t)
 
 
+def _ideas_block(ideas, ss, story):
+    story.append(Paragraph("Ideas to evaluate (screened candidates)", ss["H2"]))
+    story.append(Paragraph(
+        "Top names from the strategy screens across ~1,300 US, UK and EU "
+        "companies, each tagged with the strategies it matched. Mechanical "
+        "screen results - candidates for your own research, not "
+        "recommendations. See 'What the tags mean' at the end.", ss["Small"]))
+    story.append(Spacer(1, 4))
+    if not ideas:
+        story.append(Paragraph(
+            "No idea candidates were available for this run.", ss["Body"]))
+        return
+    for it in ideas:
+        tags = " · ".join(it.get("tags", []))
+        held = ("  <font color='#B59A00'>you already hold this</font>"
+                if it.get("held") else "")
+        price = (f" @ {it['price']:,.2f}"
+                 if isinstance(it.get("price"), (int, float)) else "")
+        why = (f"<br/><font color='#6B7280'>{it['why']}</font>"
+               if it.get("why") else "")
+        story.append(Paragraph(
+            f"<b>{it['name']}</b>{price} &nbsp;"
+            f"<font color='#00855f'>[{tags}]</font>{held}{why}", ss["Body"]))
+        story.append(Spacer(1, 2))
+
+
+def _appendix_block(idea_tags, ss, story):
+    if not idea_tags:
+        return
+    story.append(Spacer(1, 8))
+    story.append(Paragraph("What the tags mean", ss["H2"]))
+    for tag, text in idea_tags:
+        story.append(Paragraph(f"<b>{tag}.</b> {text}", ss["Small"]))
+        story.append(Spacer(1, 2))
+
+
 def render(model: dict, path: str):
     ss = _styles()
     doc = SimpleDocTemplate(path, pagesize=A4,
@@ -194,6 +230,7 @@ def render(model: dict, path: str):
     story.append(_snapshot_table(model.get("snapshot", {}), ss))
 
     _considerations_block(model.get("considerations", {}), ss, story)
+    _ideas_block(model.get("ideas", []), ss, story)
     _findings_block(model.get("findings", []), ss, story)
 
     bd = model.get("breakdowns", {})
@@ -203,6 +240,8 @@ def render(model: dict, path: str):
         _weights_table("By country", bd.get("country", []), ss, story)
 
     _holdings_table(model.get("holdings", []), ss, story)
+
+    _appendix_block(model.get("idea_tags", []), ss, story)
 
     story.append(Spacer(1, 10))
     story.append(Paragraph(

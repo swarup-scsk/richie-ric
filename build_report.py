@@ -20,14 +20,10 @@ from zoneinfo import ZoneInfo
 
 import portfolio_facts
 import report_data
+import report_ideas
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LONDON = ZoneInfo("Europe/London")
-
-# Plan statuses that count as an action to consider
-_SELL_STATUSES = {"Stop hit: sell per plan", "Near stop", "Trim zone"}
-_ADD_STATUSES = {"Add zone", "Near add zone"}
-_BUY_STATUSES = {"Buy zone", "Second buy zone", "Near buy zone"}
 
 
 def load_plan() -> dict:
@@ -86,74 +82,30 @@ def _isnan(x):
     return x != x
 
 
-def _considerations(df_pos, plan, facts):
-    """Plan-anchored observations to evaluate. Never directives."""
-    hold_rules = (plan or {}).get("holdings", {})
-    watch = (plan or {}).get("watchlist", [])
-    sell, buy = [], []
-
-    if df_pos is not None and not df_pos.empty:
-        for _, r in df_pos.iterrows():
-            sym = r["Yahoo"]
-            rule = hold_rules.get(sym)
-            if not rule:
-                continue
-            q = report_data.quote(sym)
-            price = q.get("last_price") or r.get("Price now")
-            label, _ = portfolio_facts.holding_status(price, rule)
-            note = rule.get("note", "")
-            if label in _SELL_STATUSES:
-                lvl = rule.get("stop") if "stop" in label.lower() else rule.get("trim_above")
-                sell.append({"subject": r["Name"], "status": label,
-                             "detail": _level_text(price, lvl, note)})
-            elif label in _ADD_STATUSES:
-                buy.append({"subject": r["Name"] + " (add to holding)",
-                            "status": label,
-                            "detail": _level_text(price, rule.get("add_below"), note)})
-
-    for w in watch:
-        sym = w.get("symbol")
-        price = report_data.quote(sym).get("last_price") if sym else None
-        label, _ = portfolio_facts.watch_status(price, w)
-        if label in _BUY_STATUSES:
-            lvl = w.get("buy_below_2") if "second" in label.lower() else w.get("buy_below")
-            buy.append({"subject": w.get("name", sym), "status": label,
-                        "detail": _level_text(price, lvl, w.get("note", ""))})
-
-    # rebalance considerations from concentration findings (over single-stock limit)
-    for f in facts.get("findings", []):
-        if f["category"] == "Concentration" and "limit" in f.get("metrics", {}):
-            sell.append({"subject": f["subject"],
-                         "status": "Above your single-stock limit",
-                         "detail": f["detail"]})
-
-    # cash available to deploy (buy-side context, not a directive)
-    free = facts.get("totals", {}).get("cash_free")
-    if free and free > 0:
-        buy.append({"subject": "Cash available",
-                    "status": "Dry powder",
-                    "detail": f"£{free:,.0f} is uninvested and available to "
-                              "deploy against your plan."})
-    return {"sell": sell, "buy": buy}
-
-
-def _level_text(price, level, note):
-    parts = []
-    if price is not None:
-        parts.append(f"Price {price:,.2f}")
-    if level is not None:
-        parts.append(f"your level {level:,.2f}")
-    txt = " vs ".join(parts) if parts else ""
-    if note:
-        txt = f"{txt}. {note}" if txt else note
-    return txt + ("." if txt and not txt.endswith(".") else "")
-
-
 def build_report_model(df_pos, total, free, plan, focus) -> dict:
     facts = portfolio_facts.build_facts(df_pos, plan, total, free,
                                         report_data.quote, report_data.profile)
     snap = _snapshot(df_pos, total, free)
-    cons = _considerations(df_pos, plan, facts)
+    cons = portfolio_facts.build_considerations(df_pos, plan, facts,
+                                                report_data.quote)
+
+    # screened idea candidates (slow: screens the full universe). Non-fatal:
+    # if market data is unavailable the report still goes out without them.
+    held = set()
+    if df_pos is not None and not df_pos.empty:
+        held = {r["Yahoo"] for _, r in df_pos.iterrows()
+                if r["Yahoo"] and r["Yahoo"] != "unmapped"}
+    try:
+        ideas = report_ideas.build_ideas(held=held, top_n=20)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: idea screens unavailable: {type(e).__name__}: {e}")
+        ideas = []
+    used_tags = []
+    for it in ideas:
+        for t in it["tags"]:
+            if t not in used_tags:
+                used_tags.append(t)
+    idea_tags = [(t, report_ideas.TAG_EXPLAINERS.get(t, "")) for t in used_tags]
 
     # flatten facts breakdowns / holdings into plain python (no pandas downstream)
     bd = facts.get("breakdowns", {})
@@ -181,6 +133,8 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
         "data_complete": facts.get("data_complete", True),
         "snapshot": snap,
         "considerations": cons,
+        "ideas": ideas,
+        "idea_tags": idea_tags,
         "findings": [
             {"severity": f["severity"], "headline": f["headline"],
              "detail": f["detail"]}
