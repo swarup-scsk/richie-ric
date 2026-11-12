@@ -166,21 +166,12 @@ def render(df_pos, total, free, quote, research_link, profile):
     else:
         st.caption("No events in your plan for the next three weeks.")
 
-    # ---- considerations (collapsed) ----
-    n = len(cons.get("sell", [])) + len(cons.get("buy", []))
-    with st.expander(f"Considerations to evaluate ({n})"):
-        today_page._render_considerations(cons)
+    # ---- considerations (shown) ----
+    today_page._render_considerations(cons)
 
-    # ---- ideas (on-demand) ----
-    with st.expander("Ideas to evaluate - screened candidates"):
-        if st.button("Run idea screen", key="v11_run_ideas"):
-            st.session_state["v11_ideas_on"] = True
-        if st.session_state.get("v11_ideas_on"):
-            today_page._render_ideas(df_pos, facts.get("data_complete", True))
-        else:
-            st.caption("Screens ~1,300 companies on demand (first run ~3-5 "
-                       "min, then cached for the day). Kept off the main view "
-                       "so it never slows your daily check.")
+    # ---- ideas (shown from the last run; _daily_ideas is cached for the day,
+    # so this displays the latest computed set and only recomputes when stale) ----
+    today_page._render_ideas(df_pos, facts.get("data_complete", True))
 
     st.caption("Information, not financial advice. Every trade is your call "
                "in the Trading 212 app.")

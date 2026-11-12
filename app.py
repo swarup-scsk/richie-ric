@@ -144,8 +144,9 @@ PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH
 
 # v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
 PAGE_EXPLORE = "🔭 Explore"
-PAGES_V11 = [PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_EXPLORE,
-             PAGE_INCOME]   # Welcome folded into the connect gate in v1.1
+# v1.1 IA: 3 tabs. Diversification + Income fold under Portfolio; Research +
+# Bargain Hunt fold under Explore; Welcome folds into the connect gate.
+PAGES_V11 = [PAGE_TODAY, PAGE_PORTFOLIO, PAGE_EXPLORE]
 
 # A short pause before the numbers: this app is for patient, informed
 # decisions, not impulse trading. Shown once per browser session.
@@ -221,6 +222,7 @@ def show_grounding_quote():
 
 
 if not st.session_state.get("grounding_quote_seen", False):
+    st.session_state["grounding_quote_seen"] = True   # fire once per session
     show_grounding_quote()
 
 
@@ -616,14 +618,22 @@ nav_pages = PAGES_V11 if v11 else PAGES
 # keep deep-linked Research/Hunt reachable under Explore in v1.1
 if v11 and st.session_state.get("page") in (PAGE_RESEARCH, PAGE_HUNT):
     st.session_state["page"] = PAGE_EXPLORE
+if v11 and st.session_state.get("page") in (PAGE_DIVERSIFY, PAGE_INCOME):
+    st.session_state["page"] = PAGE_PORTFOLIO
 if st.session_state.get("page") not in nav_pages:
     st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
 page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page")
 st.divider()
 
-# v1.1 Explore = Research + Bargain Hunt under one tab; route to existing blocks
-if v11 and page == PAGE_EXPLORE:
+# v1.1 sub-tabs route to the existing page blocks (no duplicate logic)
+if v11 and page == PAGE_PORTFOLIO:
+    _psub = st.radio("Portfolio", ["Holdings", "Diversification",
+                                   "Income & history"],
+                     horizontal=True, key="pf_sub")
+    page = (PAGE_DIVERSIFY if _psub == "Diversification"
+            else PAGE_INCOME if _psub == "Income & history" else PAGE_PORTFOLIO)
+elif v11 and page == PAGE_EXPLORE:
     _sub = st.radio("Explore", ["🔬 Research a stock", "🔍 Bargain Hunt"],
                     horizontal=True, key="explore_sub")
     page = PAGE_RESEARCH if _sub.startswith("🔬") else PAGE_HUNT
