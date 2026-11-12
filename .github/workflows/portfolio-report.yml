@@ -13,8 +13,16 @@ on:
   schedule:
     - cron: "0 6 * * 1-5"   # morning: 06:00 UTC (07:00 London in summer)
     - cron: "0 12 * * 1-5"  # afternoon: 12:00 UTC (13:00 London in summer)
+    # hourly alert check during UK + US market hours (light run, emails only
+    # when a level in your plan is newly crossed)
+    - cron: "30 8-20 * * 1-5"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "full = PDF + proposals + email; alerts = hourly level check"
+        type: choice
+        options: [full, alerts]
+        default: full
       force:
         description: "Run now regardless of the time gate"
         type: boolean
@@ -30,9 +38,16 @@ permissions:
   contents: read
   actions: read
 
+# never let two runs overlap (an hourly check landing on a full run)
+concurrency:
+  group: portfolio-report
+  cancel-in-progress: false
+
 jobs:
   report:
     runs-on: ubuntu-latest
+    env:
+      MODE: ${{ (github.event.schedule == '30 8-20 * * 1-5' || inputs.mode == 'alerts') && 'alerts' || 'full' }}
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
@@ -60,19 +75,31 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
+          REPORT_MODE: ${{ env.MODE }}
           GMAIL_USER: swarupkkar@gmail.com
           REPORT_TO: swarup001@gmail.com
           REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
           REPORT_SKIP_EMAIL: ${{ (github.event_name == 'workflow_dispatch' && inputs.skip_email) && '1' || '' }}
         run: python build_report.py
 
-      - name: Keep proposals for the app to fetch
-        if: always()
+      - name: Publish proposals and run summary for the app
+        if: always() && env.MODE == 'full'
         uses: actions/upload-artifact@v4
         with:
           name: proposals
-          path: out/proposals.json
+          path: |
+            out/proposals.json
+            out/run_summary.json
           retention-days: 8
+          if-no-files-found: ignore
+
+      - name: Remember which alerts were already emailed today
+        if: always() && env.MODE == 'alerts'
+        uses: actions/upload-artifact@v4
+        with:
+          name: alerts-state
+          path: out/alerts_state.json
+          retention-days: 3
           if-no-files-found: ignore
 
       - name: Keep PDF as a private artifact

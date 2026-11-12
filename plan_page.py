@@ -152,6 +152,34 @@ def _remove(sym: str, kind: str, name: str):
     st.toast(f"Removed {name} from your plan · {msg}")
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _run_summary():
+    return plan_store.fetch_latest_run_summary()
+
+
+def _last_run_line(s: dict | None) -> str:
+    if not s:
+        return ("Daily run: no results yet (it runs weekdays about 7am and 1pm "
+                "UK time)." if plan_store.github_ready() else
+                "Daily run status needs RICHIE_GITHUB_TOKEN in .env.")
+    try:
+        when = dt.datetime.fromisoformat(s["run_at"]).strftime("%a %d %b, %H:%M")
+    except (KeyError, ValueError):
+        when = "?"
+    if not s.get("ok"):
+        return f"⚠️ Last daily run {when} failed: {s.get('error', 'see GitHub Actions log')}"
+    parts = [f"Last daily run {when}", f"{s.get('positions', 0)} positions read",
+             f"{s.get('proposals_pending', 0)} proposals"]
+    if s.get("new_events"):
+        parts.append(f"{len(s['new_events'])} results dates found")
+    if s.get("crossed"):
+        parts.append(f"{len(s['crossed'])} levels crossed")
+    parts.append("email sent ✓" if s.get("email_sent") else "⚠️ email not sent")
+    if s.get("proposals_skipped"):
+        parts.append(f"AI: {s['proposals_skipped']}")
+    return " · ".join(parts)
+
+
 def _load_plan(local: bool) -> dict:
     if local:
         return plan_store.load_raw()
@@ -187,6 +215,20 @@ def render(df_pos, total, quote):
                        f"{'it' if len(moved) == 1 else 'them'}: "
                        f"{', '.join(moved)} · {msg}")
             raw = new
+
+    # results dates found by the daily run are facts: add them automatically
+    summary = _run_summary() if local else None
+    if local and summary and summary.get("new_events"):
+        new, added = plan_store.apply_new_events(raw, summary["new_events"])
+        if added:
+            msg = plan_store.save_and_sync(new)
+            plan_store._log_edit("auto-dates", "", "", "events", "",
+                                 f"{added} results dates", "daily run")
+            st.toast(f"Added {added} results date{'s' if added != 1 else ''} "
+                     f"from the daily run · {msg}")
+            raw = new
+    if local:
+        st.caption(_last_run_line(summary))
 
     if local:
         when = dt.datetime.fromtimestamp(os.path.getmtime(plan_store.PLAN_PATH))

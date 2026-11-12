@@ -156,11 +156,15 @@ def find_triggers(plan: dict, quote, names: dict, today: dt.date,
             d = dt.date.fromisoformat(e["date"])
         except (KeyError, ValueError):
             continue
-        if 0 <= (today - d).days <= 1:
+        days_since = (today - d).days
+        if -2 <= days_since <= 1:
             sym = _event_symbol(e, plan, names)
             if sym in lists:
-                add(sym, lists[sym], "event",
-                    f"{e.get('event', 'Company event')} on {d:%d %b}", 0)
+                when = ("in the next two days" if days_since < 0 else
+                        f"on {d:%d %b}")
+                kind = "preresults" if days_since < 0 else "event"
+                add(sym, lists[sym], kind,
+                    f"{e.get('event', 'Company event')} {when}", 0)
     # 2. a plan level hit or close, 3. a big move
     for lst, sym, name, rule in universe:
         q = quote(sym) or {}

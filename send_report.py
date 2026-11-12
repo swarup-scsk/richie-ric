@@ -19,7 +19,8 @@ DEFAULT_FROM = "swarupkkar@gmail.com"
 DEFAULT_TO = "swarup001@gmail.com"
 
 
-def send(pdf_path: str, subject: str, body: str = "") -> None:
+def send(pdf_path: str | None, subject: str, body: str = "") -> None:
+    """Send the email; pdf_path None sends a text-only alert."""
     # Gmail shows the app password in groups of four; the real value has no
     # spaces, so strip any the user pasted in.
     password = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
@@ -35,9 +36,10 @@ def send(pdf_path: str, subject: str, body: str = "") -> None:
     msg.set_content(body or "Your portfolio report is attached.\n\n"
                             "Information, not financial advice.")
 
-    with open(pdf_path, "rb") as f:
-        msg.add_attachment(f.read(), maintype="application", subtype="pdf",
-                           filename=os.path.basename(pdf_path))
+    if pdf_path:
+        with open(pdf_path, "rb") as f:
+            msg.add_attachment(f.read(), maintype="application", subtype="pdf",
+                               filename=os.path.basename(pdf_path))
 
     context = ssl.create_default_context()
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=60) as server:

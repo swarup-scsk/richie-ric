@@ -151,9 +151,10 @@ def sync_plan_secret(plan: dict) -> tuple[bool, str]:
         return False, f"Sync failed ({type(e).__name__})"
 
 
-def fetch_latest_proposals(token: str | None = None,
-                           repo: str | None = None) -> dict | None:
-    """Download proposals.json from the newest 'proposals' artifact.
+def fetch_latest_artifact_json(artifact: str, filename: str,
+                               token: str | None = None,
+                               repo: str | None = None) -> dict | None:
+    """Read one JSON file from the newest artifact with this name.
     Works in the app (token from .env) and in Actions (GITHUB_TOKEN)."""
     if token is None:
         token, repo = github_config()
@@ -163,7 +164,7 @@ def fetch_latest_proposals(token: str | None = None,
     try:
         import requests
         r = requests.get(f"{API}/repos/{repo}/actions/artifacts",
-                         params={"name": "proposals", "per_page": 5},
+                         params={"name": artifact, "per_page": 5},
                          headers=_headers(token), timeout=20)
         if r.status_code != 200:
             return None
@@ -176,10 +177,37 @@ def fetch_latest_proposals(token: str | None = None,
         if z.status_code != 200:
             return None
         with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
-            name = next((n for n in zf.namelist() if n.endswith(".json")), None)
+            name = next((n for n in zf.namelist()
+                         if n.rsplit("/", 1)[-1] == filename), None)
             return json.loads(zf.read(name)) if name else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def fetch_latest_proposals(token: str | None = None,
+                           repo: str | None = None) -> dict | None:
+    return fetch_latest_artifact_json("proposals", "proposals.json", token, repo)
+
+
+def fetch_latest_run_summary() -> dict | None:
+    return fetch_latest_artifact_json("proposals", "run_summary.json")
+
+
+def apply_new_events(plan: dict, events: list) -> tuple[dict, int]:
+    """Add results dates found by the daily run that the plan doesn't have.
+    Also drops auto-added dates more than 30 days old."""
+    new = copy.deepcopy(plan)
+    have = {(e.get("symbol"), e.get("date")) for e in new.get("events") or []}
+    added = 0
+    for e in events or []:
+        if (e.get("symbol"), e.get("date")) not in have:
+            new.setdefault("events", []).append(e)
+            have.add((e.get("symbol"), e.get("date")))
+            added += 1
+    cutoff = (dt.date.today() - dt.timedelta(days=30)).isoformat()
+    new["events"] = [e for e in new.get("events") or []
+                     if not (e.get("source") == "auto" and (e.get("date") or "") < cutoff)]
+    return new, added
 
 
 def load_local_proposals() -> dict | None:

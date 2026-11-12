@@ -153,34 +153,54 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
     }
 
 
-def _run_proposer(df_pos, total, out_dir) -> list:
-    """Phase 1: draft plan-change proposals just before the PDF is built.
-    Saved to out/proposals.json (uploaded as the 'proposals' artifact for the
-    app to fetch). Non-fatal: any failure just means no proposals section."""
+def _load_raw_plan() -> dict:
+    for name in ("trading_plan.json", "trading_plan.example.json"):
+        path = os.path.join(HERE, name)
+        if os.path.exists(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, OSError):
+                return {}
+    return {}
+
+
+def _write_json(out_dir, name, doc):
+    with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
+
+
+def _run_proposer(df_pos, total, raw_aug, out_dir) -> dict:
+    """Draft plan-change proposals. Saved to out/proposals.json. Non-fatal."""
     try:
         import plan_store
         import proposer
-        raw = {}
-        for name in ("trading_plan.json", "trading_plan.example.json"):
-            path = os.path.join(HERE, name)
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    raw = json.load(f)
-                break
         previous = plan_store.fetch_latest_proposals(
             os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY"))
-        doc = proposer.generate(df_pos, total, raw, report_data.quote,
+        doc = proposer.generate(df_pos, total, raw_aug, report_data.quote,
                                 previous=previous)
-        with open(os.path.join(out_dir, "proposals.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
+        _write_json(out_dir, "proposals.json", doc)
         print(f"Proposals: {len(doc['items'])} pending, "
               f"{len(doc['thrown_out'])} thrown out"
               + (f" ({doc['skipped']})" if doc.get("skipped") else ""))
-        return doc["items"]
+        return doc
     except Exception as e:  # noqa: BLE001
         print(f"WARN: proposer unavailable: {type(e).__name__}: {e}")
-        return []
+        return {"items": [], "thrown_out": [], "skipped": f"error: {type(e).__name__}"}
+
+
+def _portfolio_context(df_pos, total):
+    owned, names, weights = set(), {}, {}
+    if df_pos is not None and not df_pos.empty:
+        for _, r in df_pos.iterrows():
+            sym = r["Yahoo"]
+            if not sym or sym == "unmapped":
+                continue
+            owned.add(sym)
+            names[sym] = r["Name"]
+            if total:
+                weights[sym] = float(r["Worth now"]) / total * 100
+    return owned, names, weights
 
 
 def _resolve_focus():
@@ -195,43 +215,129 @@ def _resolve_focus():
     return focus, True
 
 
-def main():
-    focus, run = _resolve_focus()
-    if not run:
-        print(f"Not a scheduled report hour (London {dt.datetime.now(LONDON):%H:%M}); "
-              "skipping.")
-        return 0
-
-    import render_report_pdf
+def run_alerts(out_dir) -> int:
+    """Hourly light run: email only levels crossed since the last alert today."""
+    import pipeline
+    import plan_store
     import send_report
 
     try:
         df_pos, total, free, _ = report_data.load_portfolio()
-    except Exception as e:  # noqa: BLE001 - surface cleanly in CI logs
+    except Exception as e:  # noqa: BLE001
         print(f"ERROR loading portfolio: {type(e).__name__}: {e}")
         return 1
+    owned, names, _ = _portfolio_context(df_pos, total)
+    plan, _flags = pipeline.reconcile(_load_raw_plan(), owned)
+    resolved = pipeline.resolve(plan)
+    crossed = pipeline.crossed_levels(resolved, report_data.quote, names)
 
-    plan = load_plan()
-    model = build_report_model(df_pos, total, free, plan, focus)
+    today = dt.datetime.now(LONDON).date().isoformat()
+    state = plan_store.fetch_latest_artifact_json(
+        "alerts-state", "alerts_state.json",
+        os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")) or {}
+    sent = set(state.get("sent", [])) if state.get("date") == today else set()
+    fresh = [a for a in crossed if a["key"] not in sent]
+    print(f"Alert check: {len(crossed)} crossed, {len(fresh)} new")
+    _write_json(out_dir, "alerts_state.json",
+                {"date": today, "sent": sorted(sent | {a["key"] for a in crossed})})
+    if fresh and os.getenv("REPORT_SKIP_EMAIL") != "1":
+        names_txt = ", ".join(a["name"] for a in fresh[:3])
+        send_report.send(None, f"Plan alert: {names_txt}",
+                         body=pipeline.alert_email_body(fresh))
+        print("Alert email sent.")
+    return 0
 
+
+def main():
     out_dir = os.path.join(HERE, "out")
     os.makedirs(out_dir, exist_ok=True)
-    model["proposals"] = _run_proposer(df_pos, total, out_dir)
-    stamp = dt.datetime.now(LONDON).strftime("%Y-%m-%d-%H%M")
+    if os.getenv("REPORT_MODE") == "alerts":
+        return run_alerts(out_dir)
+
+    focus, run = _resolve_focus()
+    if not run:
+        return 0
+
+    import pipeline
+    import render_report_pdf
+    import send_report
+
+    started = dt.datetime.now(LONDON)
+    summary = {"run_at": started.isoformat(), "mode": "full", "focus": focus,
+               "ok": False, "email_sent": False}
+
+    # 1. read portfolio
+    try:
+        df_pos, total, free, _ = report_data.load_portfolio()
+    except Exception as e:  # noqa: BLE001 - surface cleanly in CI logs
+        print(f"ERROR loading portfolio: {type(e).__name__}: {e}")
+        summary["error"] = f"Could not read Trading 212: {type(e).__name__}"
+        _write_json(out_dir, "run_summary.json", summary)
+        return 1
+    owned, names, weights = _portfolio_context(df_pos, total)
+
+    # 2. reconcile the plan with what you own (in memory; the file is untouched)
+    raw = _load_raw_plan()
+    plan_view, flags = pipeline.reconcile(raw, owned)
+
+    # 3. results dates for holdings, big owned stocks and want-to-buy stocks
+    try:
+        new_events = pipeline.find_results_dates(plan_view, names, weights)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: results dates unavailable: {type(e).__name__}: {e}")
+        new_events = []
+    print(f"Results dates found: {len(new_events)}")
+    raw_aug = pipeline.with_events(raw, new_events)
+    plan_view = pipeline.with_events(plan_view, new_events)
+
+    # 4-5. recalculate rules, check plan + limits (inside the model builder)
+    plan = pipeline.resolve(plan_view)
+    model = build_report_model(df_pos, total, free, plan, focus)
+    crossed = pipeline.crossed_levels(plan, report_data.quote, names)
+
+    # 6. AI proposals
+    doc = _run_proposer(df_pos, total, raw_aug, out_dir)
+    model["proposals"] = doc.get("items", [])
+
+    # 7. PDF
+    stamp = started.strftime("%Y-%m-%d-%H%M")
     pdf_path = os.path.join(out_dir, f"portfolio-report-{stamp}.pdf")
     render_report_pdf.render(model, pdf_path)
     print(f"Wrote {pdf_path}")
 
-    if os.getenv("REPORT_SKIP_EMAIL") == "1":
+    # 8. email
+    if os.getenv("REPORT_SKIP_EMAIL") != "1":
+        try:
+            subject = f"Portfolio report - {focus} - {started:%d %b %Y}"
+            n = len(model["proposals"])
+            send_report.send(pdf_path, subject,
+                             body=f"Your {focus} portfolio report is attached."
+                                  + (f"\n\n{n} plan proposal{'s' if n != 1 else ''} "
+                                     "waiting on the app's My Plan tab." if n else "")
+                                  + "\n\nInformation, not financial advice.")
+            summary["email_sent"] = True
+            print("Email sent.")
+        except Exception as e:  # noqa: BLE001
+            summary["email_error"] = f"{type(e).__name__}"
+            print(f"ERROR sending email: {type(e).__name__}: {e}")
+    else:
         print("REPORT_SKIP_EMAIL=1; not sending email.")
-        return 0
 
-    subject = f"Portfolio report - {focus} - {dt.datetime.now(LONDON):%d %b %Y}"
-    send_report.send(pdf_path, subject,
-                     body=f"Your {focus} portfolio report is attached.\n\n"
-                          "Information, not financial advice.")
-    print("Email sent.")
-    return 0
+    # 9. publish for the app
+    summary.update({
+        "ok": True,
+        "finished_at": dt.datetime.now(LONDON).isoformat(),
+        "positions": len(owned),
+        "new_events": new_events,
+        "plan_flags": flags,
+        "crossed": crossed,
+        "findings": [f["headline"] for f in model.get("findings", [])
+                     if f["severity"] in ("high", "medium")],
+        "proposals_pending": len(model["proposals"]),
+        "proposals_skipped": doc.get("skipped"),
+    })
+    _write_json(out_dir, "run_summary.json", summary)
+    return 0 if summary.get("email_sent") or os.getenv("REPORT_SKIP_EMAIL") == "1" else 1
 
 
 if __name__ == "__main__":
