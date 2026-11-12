@@ -214,3 +214,53 @@ def pending(plan: dict, *docs) -> list[dict]:
         seen.add(k)
         out.append(p)
     return out
+
+
+# ---------------------------------------------------------------- reconcile
+
+def _log_edit(action: str, symbol: str, name: str, field: str, before, after,
+              reason: str):
+    append_log({"at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "action": action, "reason": reason, "symbol": symbol,
+                "name": name, "field": field, "before": before, "after": after})
+
+
+def move_bought_to_holdings(plan: dict, owned: set[str]) -> tuple[dict, list[str]]:
+    """Want-to-buy entries you now own become holdings, keeping their stop and
+    note. Returns (new plan, names moved). Buy zones are dropped."""
+    new = copy.deepcopy(plan)
+    moved, keep = [], []
+    holds = new.setdefault("holdings", {})
+    for w in new.get("watchlist") or []:
+        sym = w.get("symbol")
+        if sym and sym in owned and sym not in holds:
+            entry = {k: v for k, v in w.items()
+                     if k not in ("symbol", "buy_below", "buy_below_2")}
+            entry.setdefault("view", "Hold")
+            entry["note"] = (f"Bought; moved from want-to-buy on "
+                             f"{dt.date.today():%d %b}. " + (w.get("note") or "")).strip()
+            holds[sym] = entry
+            moved.append(w.get("name") or sym)
+        else:
+            keep.append(w)
+    new["watchlist"] = keep
+    return new, moved
+
+
+def remove_entry(plan: dict, symbol: str, kind: str) -> dict:
+    """kind: 'holding' | 'want'."""
+    new = copy.deepcopy(plan)
+    if kind == "holding":
+        new.get("holdings", {}).pop(symbol, None)
+    else:
+        new["watchlist"] = [w for w in new.get("watchlist") or []
+                            if w.get("symbol") != symbol]
+    return new
+
+
+def save_and_sync(plan: dict) -> str:
+    save_raw(plan)
+    if github_ready():
+        ok, msg = sync_plan_secret(plan)
+        return msg
+    return "saved on this laptop only"

@@ -140,7 +140,7 @@ def _card(p: dict):
             f"<div><span style='font-weight:700;font-size:16px'>"
             f"{esc(p.get('name') or p['symbol'])}</span> "
             f"<span style='color:#8a93a0;font-size:12px'>"
-            f"{'Holding' if p['list'] == 'holdings' else 'Watchlist'} · "
+            f"{'Holding' if p['list'] == 'holdings' else 'Want to buy'} · "
             f"{esc(p.get('trigger', ''))}</span></div>"
             f"<span style='font-size:11px;font-weight:600;border-radius:5px;"
             f"padding:1px 8px;color:{fg};background:{bg}'>"
@@ -234,39 +234,36 @@ def _settings_panel():
                    "so the app and the morning PDF always use one model.")
 
 
-def render(df_pos, total, quote):
-    st.markdown("## Proposals")
-    if not plan_store.plan_is_local():
-        st.info("Proposals are approved in the app on your laptop, where your "
-                "plan file lives. The morning PDF lists any waiting.")
-        return
-
+def pending_items() -> list:
     raw = plan_store.load_raw()
-    items = plan_store.pending(raw, *_docs())
-    settings = llm_client.settings_from_plan(raw)
+    return plan_store.pending(raw, *_docs())
 
-    # status line + actions
+
+def render_inbox(df_pos, total, quote, items: list):
+    """Proposals strip shown at the top of My Plan."""
+    raw = plan_store.load_raw()
+    settings = llm_client.settings_from_plan(raw)
     c1, c2, c3 = st.columns([3, 1, 1])
-    sync = ("GitHub sync on" if plan_store.github_ready()
+    sync = ("synced to GitHub" if plan_store.github_ready()
             else "GitHub sync off (no token)")
-    c1.caption(f"{len(items)} waiting · "
-               f"{llm_client.PROVIDERS[settings['provider']]['label']} "
-               f"{settings['model']} · {sync}. Drafted by AI from your rules; "
-               "nothing changes until you approve.")
+    head = (f"**{len(items)} proposal{'s' if len(items) != 1 else ''} waiting**"
+            if items else "**No proposals waiting**")
+    c1.markdown(f"{head}<br><span style='font-size:12px;color:#8a93a0'>"
+                f"{llm_client.PROVIDERS[settings['provider']]['label']} · {sync}. "
+                "Drafted by AI from your rules; nothing changes until you "
+                "approve.</span>", unsafe_allow_html=True)
     if c2.button("↻ Check", use_container_width=True, key="pp_check",
                  help="Fetch the latest proposals from the report job"):
         _remote_doc.clear()
         st.rerun()
     if c3.button("✨ Draft now", use_container_width=True, key="pp_draft",
-                 help="Review your plan entries now (max 3 proposals a week)"):
+                 help="Review your plan now (max 3 proposals a week)"):
         _draft_now(df_pos, total, quote)
         st.rerun()
 
     err = st.session_state.pop("pp_error", None)
     if err:
         st.error(err)
-
-    # undo banner
     u = st.session_state.get("pp_undo")
     if u and time.time() - u["t"] < UNDO_SECONDS:
         b1, b2 = st.columns([5, 1])
@@ -276,25 +273,19 @@ def render(df_pos, total, quote):
     elif u:
         st.session_state.pop("pp_undo", None)
 
-    if items:
-        for p in items:
-            _card(p)
-    else:
-        st.markdown(
-            "<div style='text-align:center;padding:28px 0;color:#5b636e'>"
-            "<div style='font-size:28px'>✓</div><b>All clear.</b><br>"
-            "<span style='font-size:13px'>New proposals arrive with the "
-            "morning and lunchtime reports, or tap Draft now.</span></div>",
-            unsafe_allow_html=True)
+    for p in items:
+        _card(p)
 
+
+def render_footer():
+    """AI settings and the decision log, shown at the bottom of My Plan."""
     _settings_panel()
-
     log = plan_store.read_log(20)
     if log:
-        with st.expander(f"🗒️ Recent decisions ({len(log)})"):
+        with st.expander(f"🗒️ Plan change log ({len(log)})"):
             rows = [{"When": (r.get("at") or "")[:16].replace("T", " "),
                      "Action": r.get("action"), "Stock": r.get("name") or r.get("symbol"),
-                     "Field": r.get("field"),
+                     "Field": r.get("field") or "",
                      "Before": proposer._num(r.get("before")) if r.get("before") is not None else "",
                      "After": proposer._num(r.get("after")) if r.get("after") is not None else "",
                      "Reason": r.get("reason") or ""}

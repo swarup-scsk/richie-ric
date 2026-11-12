@@ -143,14 +143,14 @@ PAGE_DIVERSIFY = "🧩 Diversification"
 PAGE_RESEARCH = "🔬 Research a Stock"
 PAGE_HUNT = "🔍 Bargain Hunt"
 PAGE_INCOME = "💰 Income & History"
-PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PROPOSALS, PAGE_PLAN, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
+PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PLAN, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
          PAGE_HUNT, PAGE_INCOME]
 
 # v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
 PAGE_EXPLORE = "🔭 Explore"
 # v1.1 IA: 3 tabs. Diversification + Income fold under Portfolio; Research +
 # Bargain Hunt fold under Explore; Welcome folds into the connect gate.
-PAGES_V11 = [PAGE_TODAY, PAGE_PROPOSALS, PAGE_PLAN, PAGE_PORTFOLIO, PAGE_EXPLORE]
+PAGES_V11 = [PAGE_TODAY, PAGE_PLAN, PAGE_PORTFOLIO, PAGE_EXPLORE]
 
 # A short pause before the numbers: this app is for patient, informed
 # decisions, not impulse trading. Shown once per browser session.
@@ -625,13 +625,16 @@ if v11 and st.session_state.get("page") in (PAGE_RESEARCH, PAGE_HUNT):
     st.session_state["page"] = PAGE_EXPLORE
 if v11 and st.session_state.get("page") in (PAGE_DIVERSIFY, PAGE_INCOME):
     st.session_state["page"] = PAGE_PORTFOLIO
+# Proposals now live inside My Plan
+if st.session_state.get("page") == PAGE_PROPOSALS:
+    st.session_state["page"] = PAGE_PLAN
 if st.session_state.get("page") not in nav_pages:
     st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
 _n_props = proposals_page.pending_count()
 page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page",
                 format_func=lambda p: (f"{p} ({_n_props})"
-                                       if p == PAGE_PROPOSALS and _n_props else p))
+                                       if p == PAGE_PLAN and _n_props else p))
 st.divider()
 
 # v1.1 sub-tabs route to the existing page blocks (no duplicate logic)
@@ -710,9 +713,6 @@ if page == PAGE_WELCOME:
 
 
 # ---------- Page: Today ----------
-
-elif page == PAGE_PROPOSALS:
-    proposals_page.render(df_pos, total, quote)
 
 elif page == PAGE_PLAN:
     plan_page.render(df_pos, total, quote)

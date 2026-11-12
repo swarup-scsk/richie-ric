@@ -99,7 +99,7 @@ def render(df_pos, total, free, quote, research_link, profile):
         label, sev = portfolio_facts.watch_status(px, w)
         if sev in ("error", "warning", "success"):
             alerts.append((sev, f"**{w.get('name', w.get('symbol'))}** "
-                                f"(watchlist) - {label.lower()}"))
+                                f"(want to buy) - {label.lower()}"))
     for e in events:
         try:
             d = dt.date.fromisoformat(e["date"])

@@ -114,7 +114,7 @@ def _proposals_block(props, ss, story):
         f"Plan proposals awaiting you ({len(props)})", ss["H2"]))
     story.append(Paragraph(
         "Drafted by AI from your rules and the evidence cited. Nothing changes "
-        "until you approve it in the app's Proposals tab.", ss["Small"]))
+        "until you approve it on the app's My Plan tab.", ss["Small"]))
     story.append(Spacer(1, 4))
     rows = [[Paragraph("<b>Stock</b>", ss["Cell"]),
              Paragraph("<b>Change</b>", ss["Cell"]),

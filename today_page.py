@@ -287,7 +287,7 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
             "Stop": w.get("stop"), "Status": label, "Note": _note_with_basis(w),
         })
         if sev in ("error", "warning", "success"):
-            alerts.append((sev, f"**{w.get('name', sym)}** (watchlist): "
+            alerts.append((sev, f"**{w.get('name', sym)}** (want to buy): "
                                 f"{label} at {px:,.2f}. {w.get('note', '')}"))
 
     # ---------- events ----------

@@ -93,8 +93,35 @@ def _event_symbol(event: dict, plan: dict, names: dict) -> str | None:
     return None
 
 
+UNPLANNED_MIN_WEIGHT = 2.0  # owned stocks without rules this big get reviewed
+
+
+def build_universe(plan: dict, owned: set | None, weights: dict,
+                   names: dict) -> list:
+    """What the proposer may look at: plan holdings you actually own, owned
+    stocks of 2%+ with no rules yet, and want-to-buy stocks you don't own.
+    `owned` None means positions are unknown, so the plan is taken as is."""
+    out, seen = [], set()
+    for lst, sym, name, rule in _entries(plan):
+        if lst == "holdings" and owned is not None and sym not in owned:
+            continue  # in the plan but not owned: never propose for it
+        if lst == "watchlist" and owned is not None and sym in owned:
+            continue  # bought already: belongs under holdings
+        out.append((lst, sym, names.get(sym, name), rule))
+        seen.add(sym)
+    if owned is not None:
+        for sym in sorted(owned, key=lambda s: -(weights.get(s) or 0)):
+            nm = names.get(sym, sym)
+            if (sym not in seen and sym != "unmapped"
+                    and (weights.get(sym) or 0) >= UNPLANNED_MIN_WEIGHT
+                    and not portfolio_facts._is_fund(nm)):
+                out.append(("holdings", sym, nm, {}))
+    return out
+
+
 def find_triggers(plan: dict, quote, names: dict, today: dt.date,
-                  weekly: bool = False) -> list[dict]:
+                  weekly: bool = False, universe: list | None = None,
+                  weights: dict | None = None) -> list[dict]:
     """Deterministic list of reasons to review a stock, highest priority first."""
     out, seen = [], set()
 
@@ -105,7 +132,24 @@ def find_triggers(plan: dict, quote, names: dict, today: dt.date,
         out.append({"key": f"{sym}:{kind}:{today.isoformat()}", "symbol": sym,
                     "list": lst, "kind": kind, "text": text, "prio": prio})
 
-    lists = {sym: lst for lst, sym, _, _ in _entries(plan)}
+    universe = universe if universe is not None else list(_entries(plan))
+    weights = weights or {}
+    lists = {sym: lst for lst, sym, _, _ in universe}
+    # 0. an owned stock above your single-stock limit
+    single = (plan.get("limits") or {}).get("single_stock_max_pct")
+    if single:
+        for lst, sym, name, rule in universe:
+            w = weights.get(sym)
+            if lst == "holdings" and w and w > single:
+                add(sym, lst, "limit",
+                    f"{w:.1f}% of the ISA, above your {single:g}% single-stock limit", 0)
+    # 0b. an owned stock of 2%+ with no rules at all
+    for lst, sym, name, rule in universe:
+        if lst == "holdings" and not any(rule.get(f) for f in plan_rules.LEVEL_FIELDS):
+            w = weights.get(sym)
+            if w and w >= UNPLANNED_MIN_WEIGHT:
+                add(sym, lst, "norule",
+                    f"{w:.1f}% of the ISA with no stop or levels in your plan", 1)
     # 1. results / updates today or yesterday
     for e in plan.get("events") or []:
         try:
@@ -118,7 +162,7 @@ def find_triggers(plan: dict, quote, names: dict, today: dt.date,
                 add(sym, lists[sym], "event",
                     f"{e.get('event', 'Company event')} on {d:%d %b}", 0)
     # 2. a plan level hit or close, 3. a big move
-    for lst, sym, name, rule in _entries(plan):
+    for lst, sym, name, rule in universe:
         q = quote(sym) or {}
         px, prev = q.get("last_price"), q.get("previous_close")
         status = (portfolio_facts.holding_status(px, rule) if lst == "holdings"
@@ -130,7 +174,7 @@ def find_triggers(plan: dict, quote, names: dict, today: dt.date,
             add(sym, lst, "move", f"Moved {move:+.1f}% since the last close", 2)
     # 4. weekly review of entries nobody has looked at
     if weekly:
-        for lst, sym, name, rule in _entries(plan):
+        for lst, sym, name, rule in universe:
             add(sym, lst, "weekly", "Weekly review of a plan entry", 3)
     return sorted(out, key=lambda t: t["prio"])
 
@@ -158,9 +202,9 @@ def build_evidence(trigger: dict, plan: dict, raw_plan: dict, weights: dict,
                    quote, history, news) -> dict:
     sym, lst = trigger["symbol"], trigger["list"]
     entry = (plan.get("holdings", {}).get(sym) if lst == "holdings" else
-             next((w for w in plan.get("watchlist", []) if w.get("symbol") == sym), {}))
+             next((w for w in plan.get("watchlist", []) if w.get("symbol") == sym), {})) or {}
     raw = (raw_plan.get("holdings", {}).get(sym) if lst == "holdings" else
-           next((w for w in raw_plan.get("watchlist", []) if w.get("symbol") == sym), {}))
+           next((w for w in raw_plan.get("watchlist", []) if w.get("symbol") == sym), {})) or {}
     current = {k: entry.get(k) for k in
                ("stop", "buy_below", "buy_below_2", "add_below", "trim_above",
                 "view", "note") if entry.get(k) is not None}
@@ -324,9 +368,16 @@ def generate(df_pos, total, raw_plan: dict, quote, history=None, news=None,
         for _, r in df_pos.iterrows():
             if r["Yahoo"] in names:
                 names[r["Yahoo"]] = r["Name"]
+    owned = None
+    if df_pos is not None and not df_pos.empty:
+        owned = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+        for _, r in df_pos.iterrows():
+            names.setdefault(r["Yahoo"], r["Name"])
+    universe = build_universe(plan, owned, weights, names)
     if weekly is None:
         weekly = today.weekday() == 0 and now.hour < 9
-    triggers = [t for t in find_triggers(plan, quote, names, today, weekly)
+    triggers = [t for t in find_triggers(plan, quote, names, today, weekly,
+                                         universe=universe, weights=weights)
                 if t["key"] not in decided_keys and t["key"] not in reviewed
                 and t["symbol"] not in pending_syms][:MAX_CALLS_PER_RUN]
 
