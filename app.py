@@ -144,8 +144,8 @@ PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH
 
 # v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
 PAGE_EXPLORE = "🔭 Explore"
-PAGES_V11 = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY,
-             PAGE_EXPLORE, PAGE_INCOME]
+PAGES_V11 = [PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_EXPLORE,
+             PAGE_INCOME]   # Welcome folded into the connect gate in v1.1
 
 # A short pause before the numbers: this app is for patient, informed
 # decisions, not impulse trading. Shown once per browser session.
@@ -568,8 +568,15 @@ def enrich_positions(pos: list) -> pd.DataFrame:
     return df
 
 
-with st.spinner("Looking up live prices..."):
-    df_pos = enrich_positions(pos_raw)
+@st.cache_data(ttl=300, show_spinner="Updating prices...")
+def load_positions_df(key, secret, env):
+    """Enriched holdings, cached per session (5 min) so moving between pages
+    does not re-fetch prices every time. 'Get the latest data' clears it, and
+    auto-refresh / the 5-min TTL keep it current."""
+    return enrich_positions(positions(key, secret, env))
+
+
+df_pos = load_positions_df(KEY, SECRET, ENV)
 
 if show_diag:
     st.markdown("### 🔧 Diagnostics (raw API responses)")
