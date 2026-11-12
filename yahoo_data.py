@@ -63,13 +63,29 @@ def map_ticker(t212_ticker: str, currency: str | None = None) -> str | None:
 
 
 def get_quote(symbol: str) -> dict:
-    """Lightweight quote via fast_info. Returns {} on failure."""
+    """Quote for a symbol. Returns {} on failure.
+
+    fast_info gives the latest price, but its `previous_close` is unreliable
+    (often the wrong session), which produces bogus day-change percentages.
+    So the prior close is taken from the actual daily session history instead.
+    """
     try:
-        fi = yf.Ticker(symbol).fast_info
+        t = yf.Ticker(symbol)
+        fi = t.fast_info
+        last = getattr(fi, "last_price", None)
+        prev = getattr(fi, "previous_close", None)
+        try:
+            closes = t.history(period="5d", auto_adjust=False)["Close"].dropna()
+            if len(closes) >= 2:
+                prev = float(closes.iloc[-2])      # true prior session close
+                if last is None:
+                    last = float(closes.iloc[-1])
+        except Exception:
+            pass
         return {
             "symbol": symbol,
-            "last_price": getattr(fi, "last_price", None),
-            "previous_close": getattr(fi, "previous_close", None),
+            "last_price": last,
+            "previous_close": prev,
             "day_high": getattr(fi, "day_high", None),
             "day_low": getattr(fi, "day_low", None),
             "year_high": getattr(fi, "year_high", None),
