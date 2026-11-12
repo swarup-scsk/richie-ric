@@ -142,6 +142,11 @@ PAGE_INCOME = "💰 Income & History"
 PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
          PAGE_HUNT, PAGE_INCOME]
 
+# v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
+PAGE_EXPLORE = "🔭 Explore"
+PAGES_V11 = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY,
+             PAGE_EXPLORE, PAGE_INCOME]
+
 # A short pause before the numbers: this app is for patient, informed
 # decisions, not impulse trading. Shown once per browser session.
 GROUNDING_QUOTES = [
@@ -195,6 +200,10 @@ if "symbol" in st.query_params:
 
 if "page" not in st.session_state:
     st.session_state["page"] = PAGE_WELCOME
+
+# v1.1 layout toggle (A/B). URL ?v=1.1 opts in once; the sidebar toggle rules.
+if "v11" not in st.session_state and st.query_params.get("v") == "1.1":
+    st.session_state["v11"] = True
 
 if "grounding_quote" not in st.session_state:
     st.session_state["grounding_quote"] = random.choice(GROUNDING_QUOTES)
@@ -437,6 +446,10 @@ elif auto:
     st.sidebar.caption("Auto-refresh needs Streamlit 1.37 or newer: run "
                        "pip install -U streamlit.")
 
+st.sidebar.toggle("✨ Try v1.1 (new layout)", key="v11",
+                  help="Preview the redesigned Today and Explore. "
+                       "Toggle off to return to v1.0.")
+
 if st.sidebar.button("🔑 Configure key"):
     st.session_state["show_gate"] = True
     st.rerun()
@@ -591,9 +604,22 @@ ppl_pct = (ppl / invested * 100) if ppl is not None and invested else None
 
 # ---------- navigation ----------
 
-page = st.radio("Navigation", PAGES, horizontal=True,
+v11 = bool(st.session_state.get("v11"))
+nav_pages = PAGES_V11 if v11 else PAGES
+# keep deep-linked Research/Hunt reachable under Explore in v1.1
+if v11 and st.session_state.get("page") in (PAGE_RESEARCH, PAGE_HUNT):
+    st.session_state["page"] = PAGE_EXPLORE
+if st.session_state.get("page") not in nav_pages:
+    st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
+page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page")
 st.divider()
+
+# v1.1 Explore = Research + Bargain Hunt under one tab; route to existing blocks
+if v11 and page == PAGE_EXPLORE:
+    _sub = st.radio("Explore", ["🔬 Research a stock", "🔍 Bargain Hunt"],
+                    horizontal=True, key="explore_sub")
+    page = PAGE_RESEARCH if _sub.startswith("🔬") else PAGE_HUNT
 
 
 # ---------- Page: Welcome ----------
@@ -661,7 +687,11 @@ if page == PAGE_WELCOME:
 # ---------- Page: Today ----------
 
 elif page == PAGE_TODAY:
-    today_page.render(df_pos, total, free, quote, research_link, profile)
+    if v11:
+        import today_v11
+        today_v11.render(df_pos, total, free, quote, research_link, profile)
+    else:
+        today_page.render(df_pos, total, free, quote, research_link, profile)
 
 
 # ---------- Page: My Portfolio ----------
