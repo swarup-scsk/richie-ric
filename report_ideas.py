@@ -67,29 +67,55 @@ def _strength(row, kind) -> float:
     return 50.0
 
 
-def _why(row, tag) -> str:
+_WHY_LEAD = {
+    "Bargain": "Quality on sale",
+    "Deep value": "Cheap on earnings and cash flow",
+    "Quality compounder": "Durable, high-return business",
+    "Momentum": "Strong uptrend, trend intact",
+    "Dip in uptrend": "Pullback inside an uptrend",
+    "Sharp fall": "Sharp recent drop to investigate",
+}
+
+
+def _why(row, tag, extra_tags=None) -> str:
+    """A fuller plain-English rationale: a lead phrase for the strongest
+    strategy, its key numbers, and a nod to any other screens it matched."""
     def f(col, fmt):
         v = _val(row, col)
         return fmt.format(v) if v is not None else None
 
     if tag == "Bargain":
-        bits = [f("Upside to target %", "analyst upside {:+.0f}%"),
-                f("Off 52w high %", "{:+.0f}% off high")]
+        bits = [f("Upside to target %", "{:+.0f}% analyst upside"),
+                f("Off 52w high %", "{:+.0f}% below its 52-week high"),
+                f("Trailing P/E", "P/E {:.0f}")]
     elif tag == "Deep value":
-        bits = [f("Fwd P/E", "fwd P/E {:.1f}"),
-                f("FCF yield %", "FCF yield {:.1f}%")]
+        bits = [f("Fwd P/E", "forward P/E {:.1f}"),
+                f("FCF yield %", "free-cash-flow yield {:.1f}%"),
+                f("Off 52w high %", "{:+.0f}% off its high")]
     elif tag == "Quality compounder":
-        bits = [f("ROE %", "ROE {:.0f}%"), f("Op margin %", "margin {:.0f}%"),
-                f("Rev growth %", "growth {:+.0f}%")]
+        bits = [f("ROE %", "return on equity {:.0f}%"),
+                f("Op margin %", "operating margin {:.0f}%"),
+                f("Rev growth %", "revenue {:+.0f}%")]
     elif tag == "Momentum":
-        bits = [f("6-month %", "{:+.0f}% over 6 months")]
+        bits = [f("6-month %", "{:+.0f}% over six months"),
+                f("Vs 200d avg %", "{:+.0f}% above its 200-day average")]
     elif tag == "Dip in uptrend":
-        bits = [f("RSI", "RSI {:.0f}"), f("6-month %", "{:+.0f}% over 6 months")]
+        bits = [f("RSI", "RSI {:.0f} (oversold)"),
+                f("1-month %", "{:+.0f}% in the past month"),
+                f("6-month %", "still {:+.0f}% over six months")]
     elif tag == "Sharp fall":
-        bits = [f("5-day %", "{:+.0f}% in 5 days")]
+        bits = [f("5-day %", "{:+.0f}% in five days"),
+                f("RSI", "RSI {:.0f}")]
     else:
         bits = []
-    return ", ".join(b for b in bits if b)
+
+    metrics = ", ".join(b for b in bits if b)
+    lead = _WHY_LEAD.get(tag, "")
+    text = f"{lead}: {metrics}." if (lead and metrics) else (metrics or lead)
+    others = [t for t in (extra_tags or []) if t != tag]
+    if others:
+        text += f" Also screens as {', '.join(others).lower()}."
+    return text
 
 
 def build_ideas(held=None, top_n: int = 20) -> list[dict]:
@@ -113,26 +139,42 @@ def build_ideas(held=None, top_n: int = 20) -> list[dict]:
             strength = _strength(row, kind)
             e = merged.setdefault(sym, {
                 "name": _val(row, "name") or sym, "tags": [],
-                "tag_strength": {}, "price": _val(row, "Price"), "whys": {}})
+                "tag_strength": {}, "price": _val(row, "Price"), "rows": {}})
             if tag not in e["tags"]:
                 e["tags"].append(tag)
             e["tag_strength"][tag] = strength
-            e["whys"][tag] = _why(row, tag)
+            e["rows"][tag] = row
             if e["price"] is None:
                 e["price"] = _val(row, "Price")
 
     ideas = []
     for sym, e in merged.items():
-        best_tag = max(e["tags"], key=lambda t: e["tag_strength"].get(t, 0))
+        tags_sorted = sorted(e["tags"], key=lambda t: e["tag_strength"].get(t, 0),
+                             reverse=True)
+        best_tag = tags_sorted[0]
         # combined score: strongest signal + a bonus for matching several screens
         combined = max(e["tag_strength"].values()) + 6 * (len(e["tags"]) - 1)
         ideas.append({
-            "symbol": sym, "name": e["name"],
-            "tags": sorted(e["tags"], key=lambda t: e["tag_strength"].get(t, 0),
-                           reverse=True),
+            "symbol": sym, "name": e["name"], "tags": tags_sorted,
             "held": sym in held, "price": e["price"],
-            "why": e["whys"].get(best_tag, ""),
+            "why": _why(e["rows"][best_tag], best_tag, extra_tags=tags_sorted),
             "score": round(combined, 0),
         })
     ideas.sort(key=lambda x: x["score"], reverse=True)
-    return ideas[:top_n]
+    ideas = ideas[:top_n]
+
+    # consensus analyst target + potential upside, fetched for the shortlist
+    # only (cheap). Not every screen carries fundamentals, so look them up here.
+    try:
+        fund = screeners.fetch_fundamentals([it["symbol"] for it in ideas])
+    except Exception:
+        fund = None
+    for it in ideas:
+        tgt = None
+        if fund is not None and it["symbol"] in fund.index:
+            v = fund.loc[it["symbol"], "Analyst target"]
+            tgt = float(v) if v is not None and v == v else None
+        price = it.get("price")
+        it["target"] = tgt
+        it["upside"] = ((tgt - price) / price * 100) if tgt and price else None
+    return ideas

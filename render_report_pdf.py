@@ -227,34 +227,49 @@ def _ideas_block(ideas, ss, story):
 
     rows = [[Paragraph("<b>Name</b>", ss["Cell"]),
              Paragraph("<b>Price</b>", ss["Cell"]),
+             Paragraph("<b>Consensus avg</b>", ss["Cell"]),
+             Paragraph("<b>Potential upside</b>", ss["Cell"]),
              Paragraph("<b>Strategy tags</b>", ss["Cell"]),
-             Paragraph("<b>Why</b>", ss["Cell"]),
-             Paragraph("<b>Held</b>", ss["Cell"])]]
+             Paragraph("<b>Why</b>", ss["Cell"])]]
     for it in ideas:
+        dot = ("<font color='#0F7B3F'><b>&#9679;</b></font> "
+               if it.get("held") else "")
         price = (f"{it['price']:,.2f}"
                  if isinstance(it.get("price"), (int, float)) else "-")
-        held = "<font color='#0F7B3F'><b>&#10003;</b></font>" if it.get("held") else ""
+        tgt = (f"{it['target']:,.2f}"
+               if isinstance(it.get("target"), (int, float)) else "-")
+        up = it.get("upside")
+        if isinstance(up, (int, float)):
+            up_txt = (f"<font color='{BUY_GREEN if up >= 0 else SELL_RED}'>"
+                      f"{up:+.0f}%</font>")
+        else:
+            up_txt = "-"
         rows.append([
-            Paragraph(f"<b>{it['name']}</b>", ss["Cell"]),
+            Paragraph(f"{dot}<b>{it['name']}</b>", ss["Cell"]),
             Paragraph(price, ss["Cell"]),
+            Paragraph(tgt, ss["Cell"]),
+            Paragraph(up_txt, ss["Cell"]),
             Paragraph(_tag_markup(it.get("tags", [])), ss["Cell"]),
             Paragraph(it.get("why", ""), ss["CellMuted"]),
-            Paragraph(held, ss["Cell"]),
         ])
-    t = Table(rows, colWidths=[40 * mm, 18 * mm, 44 * mm, 62 * mm, 14 * mm],
+    t = Table(rows,
+              colWidths=[34 * mm, 13 * mm, 15 * mm, 15 * mm, 36 * mm, 65 * mm],
               repeatRows=1)
     t.setStyle(TableStyle([
         ("LINEBELOW", (0, 0), (-1, 0), 0.4, MINT),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F9")]),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-        ("ALIGN", (4, 0), (4, -1), "CENTER"),
+        ("ALIGN", (1, 0), (3, -1), "RIGHT"),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ("LEFTPADDING", (0, 0), (-1, -1), 4),
         ("RIGHTPADDING", (0, 0), (-1, -1), 4),
     ]))
     story.append(t)
+    story.append(Paragraph(
+        "<font color='#0F7B3F'>&#9679;</font> already in your portfolio. "
+        "Consensus avg = mean analyst price target; potential upside is that "
+        "target versus the current price (opinion, not fact).", ss["Small"]))
 
 
 def _appendix_block(idea_tags, ss, story):

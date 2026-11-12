@@ -98,26 +98,38 @@ def _render_ideas(df_pos, data_ok: bool = True):
         st.info("No idea candidates today.")
         return
     h = ["<table style='width:100%;border-collapse:collapse;font-size:13px;'>",
-         f"<tr><th style='{_TH}width:22%;'>Name</th>"
-         f"<th style='{_TH}width:11%;text-align:right;'>Price</th>"
-         f"<th style='{_TH}width:30%;'>Strategy tags</th>"
-         f"<th style='{_TH}'>Why</th>"
-         f"<th style='{_TH}width:7%;text-align:center;'>Held</th></tr>"]
+         f"<tr><th style='{_TH}width:16%;'>Name</th>"
+         f"<th style='{_TH}width:8%;text-align:right;'>Price</th>"
+         f"<th style='{_TH}width:10%;text-align:right;'>Consensus avg</th>"
+         f"<th style='{_TH}width:10%;text-align:right;'>Potential upside</th>"
+         f"<th style='{_TH}width:20%;'>Strategy tags</th>"
+         f"<th style='{_TH}'>Why</th></tr>"]
     for i, it in enumerate(ideas):
         bg = "#F6F7F9" if i % 2 else "#FFFFFF"
+        dot = ("<span style='color:#0F7B3F;'>&#9679;</span> "
+               if it.get("held") else "")
         price = (f"{it['price']:,.2f}"
                  if isinstance(it.get("price"), (int, float)) else "-")
-        held = ("<span style='color:#0F7B3F;font-weight:700;'>&#10003;</span>"
-                if it.get("held") else "")
+        tgt = (f"{it['target']:,.2f}"
+               if isinstance(it.get("target"), (int, float)) else "-")
+        up = it.get("upside")
+        if isinstance(up, (int, float)):
+            up_col = _BUY_GREEN if up >= 0 else _SELL_RED
+            up_txt = f"<span style='color:{up_col};font-weight:600;'>{up:+.0f}%</span>"
+        else:
+            up_txt = "-"
         h.append(
             f"<tr style='background:{bg};'>"
-            f"<td style='{_TD}font-weight:600;'>{it['name']}</td>"
+            f"<td style='{_TD}font-weight:600;'>{dot}{it['name']}</td>"
             f"<td style='{_TD}text-align:right;'>{price}</td>"
+            f"<td style='{_TD}text-align:right;'>{tgt}</td>"
+            f"<td style='{_TD}text-align:right;'>{up_txt}</td>"
             f"<td style='{_TD}'>{_tags_html(it.get('tags', []))}</td>"
-            f"<td style='{_TD}color:#6B7280;'>{it.get('why', '')}</td>"
-            f"<td style='{_TD}text-align:center;'>{held}</td></tr>")
+            f"<td style='{_TD}color:#6B7280;'>{it.get('why', '')}</td></tr>")
     h.append("</table>")
     st.markdown("".join(h), unsafe_allow_html=True)
+    st.caption("● already in your portfolio · Consensus avg = mean analyst "
+               "target · Potential upside = target vs current price (opinion).")
 
     used = [t for t in report_ideas.TAG_EXPLAINERS
             if any(t in it["tags"] for it in ideas)]
