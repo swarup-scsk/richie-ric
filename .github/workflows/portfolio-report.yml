@@ -1,17 +1,18 @@
 name: Portfolio report
 
-# Emails a PDF portfolio report before the UK open (07:00 London) and before
-# the US open (13:00 London), Monday to Friday. GitHub cron is UTC only, so we
-# fire at both the GMT and BST candidate times and let build_report.py's gate
-# proceed only when it is actually 07:00 or 13:00 in London (it exits quietly
-# otherwise). A manual "Run workflow" button is provided for testing.
+# Emails a PDF portfolio report twice each weekday: a morning run (~07:00
+# London) and an afternoon run (~13:00 London). GitHub cron is UTC. 06:00 UTC
+# is 06:00 London in winter / 07:00 in summer, and 12:00 UTC is 12:00 / 13:00,
+# so both runs land before the UK and US opens in either season. The report
+# always sends when the cron fires; build_report.py no longer gates on the
+# exact hour, because GitHub can delay a scheduled run by hours (a delayed run
+# used to skip and send nothing). Timing is therefore approximate - GitHub's
+# free scheduler is not punctual - but a report will arrive each run.
 
 on:
   schedule:
-    - cron: "0 6 * * 1-5"   # 07:00 London during BST
-    - cron: "0 7 * * 1-5"   # 07:00 London during GMT
-    - cron: "0 12 * * 1-5"  # 13:00 London during BST
-    - cron: "0 13 * * 1-5"  # 13:00 London during GMT
+    - cron: "0 6 * * 1-5"   # morning: 06:00 UTC (07:00 London in summer)
+    - cron: "0 12 * * 1-5"  # afternoon: 12:00 UTC (13:00 London in summer)
   workflow_dispatch:
     inputs:
       force:

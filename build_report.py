@@ -149,18 +149,15 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
 
 
 def _resolve_focus():
-    """Return (focus_label, should_run)."""
+    """Return (focus_label, should_run).
+
+    Always runs. GitHub's free scheduler can delay a cron by hours, so gating
+    on the exact London hour would make a delayed run skip and send nothing
+    (which is exactly what happened). The cron decides WHEN the report fires;
+    here we only label it morning vs afternoon by the London time it runs."""
     now = dt.datetime.now(LONDON)
-    hour = now.hour
-    if os.getenv("REPORT_FORCE") == "1":
-        label = {7: "UK market (pre-open)", 13: "US market (pre-open)"}.get(
-            hour, "Manual run")
-        return label, True
-    if hour == 7:
-        return "UK market (pre-open)", True
-    if hour == 13:
-        return "US market (pre-open)", True
-    return None, False
+    focus = "UK market (pre-open)" if now.hour < 12 else "US market (pre-open)"
+    return focus, True
 
 
 def main():
