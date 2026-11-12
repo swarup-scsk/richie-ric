@@ -17,6 +17,7 @@ import os
 import pandas as pd
 import streamlit as st
 
+import plan_rules
 import portfolio_facts
 import report_ideas
 
@@ -157,7 +158,25 @@ SEV = {"error": 0, "warning": 1, "success": 2, "info": 3}
 
 
 def load_plan() -> tuple[dict, bool]:
-    """Return (plan, is_example)."""
+    """Return (plan, is_example). Rule-based levels (trailing stops, moving-
+    average buy zones...) are resolved to today's numbers here, so every
+    consumer below works on plain numbers."""
+    plan, is_example = _load_plan_file()
+    try:
+        plan = plan_rules.resolve(plan)
+    except Exception:
+        pass  # a rule that can't resolve must never break the page
+    return plan, is_example
+
+
+def _note_with_basis(rule: dict) -> str:
+    note = (rule or {}).get("note", "")
+    basis = plan_rules.basis_text(rule)
+    return f"{note} [{basis}]" if note and basis else (note or basis)
+
+
+def _load_plan_file() -> tuple[dict, bool]:
+    """Return (plan, is_example) exactly as written in the file."""
     path, is_example = (PLAN_PATH, False) if os.path.exists(PLAN_PATH) \
         else (EXAMPLE_PATH, True)
     try:
@@ -224,7 +243,7 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
             to_stop.append(_pct(px, rule["stop"]) if rule.get("stop") else None)
             label, sev = _holding_status(px, rule) if rule else ("No plan", "info")
             status.append(label)
-            notes.append(rule.get("note", ""))
+            notes.append(_note_with_basis(rule))
             if rule and sev in ("error", "warning", "success"):
                 alerts.append((sev, f"**{r['Name']}**: {label} "
                                     f"(price {px:,.2f}). {rule.get('note', '')}"))
@@ -265,7 +284,7 @@ def render(df_pos: pd.DataFrame, total, free, quote, research_link,
             "CCY": q.get("currency"), "Today": _pct(px, prev),
             "Buy below": w.get("buy_below"),
             "Gap to buy %": _pct(px, w["buy_below"]) if w.get("buy_below") and px else None,
-            "Stop": w.get("stop"), "Status": label, "Note": w.get("note", ""),
+            "Stop": w.get("stop"), "Status": label, "Note": _note_with_basis(w),
         })
         if sev in ("error", "warning", "success"):
             alerts.append((sev, f"**{w.get('name', sym)}** (watchlist): "

@@ -24,6 +24,12 @@ on:
         type: boolean
         default: false
 
+# actions: read lets the job fetch the previous run's proposals so pending
+# ones carry forward instead of being drafted again.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -50,11 +56,24 @@ jobs:
           TRADING212_API_SECRET: ${{ secrets.TRADING212_API_SECRET }}
           ENVIRONMENT: ${{ secrets.ENVIRONMENT || 'live' }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          # Phase 1 proposals: whichever provider the plan's settings name
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
           GMAIL_USER: swarupkkar@gmail.com
           REPORT_TO: swarup001@gmail.com
           REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
           REPORT_SKIP_EMAIL: ${{ (github.event_name == 'workflow_dispatch' && inputs.skip_email) && '1' || '' }}
         run: python build_report.py
+
+      - name: Keep proposals for the app to fetch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proposals
+          path: out/proposals.json
+          retention-days: 8
+          if-no-files-found: ignore
 
       - name: Keep PDF as a private artifact
         if: always()

@@ -1,11 +1,12 @@
 {
-  "_readme": "Example plan. Copy to trading_plan.json and edit. Levels use each Yahoo symbol's own units: pence for .L, euros for .PA/.DE, dollars for US.",
+  "_readme": "Example plan. Copy to trading_plan.json and edit. A level is either a number (in the Yahoo quote's units: pence for .L, euros for .PA/.DE, dollars for US) or a rule that recalculates daily: {\"type\":\"trailing\",\"pct\":8} | {\"type\":\"atr\",\"mult\":2.5} | {\"type\":\"ma\",\"days\":50,\"pct\":-2} | {\"type\":\"from_high\",\"pct\":-10}.",
+  "settings": {"llm": {"provider": "deepseek", "model": "deepseek-chat"}},
   "limits": {"single_stock_max_pct": 10, "max_trade_pct": 5, "asset_class_max_pct": {"gold": 15}},
   "holdings": {
-    "AAPL": {"view": "Hold", "add_below": 200, "stop": 180, "note": "Example rule"}
+    "AAPL": {"view": "Hold", "stop": {"type": "trailing", "pct": 8}, "add_below": {"type": "ma", "days": 50, "pct": -2}, "note": "Example rules"}
   },
   "watchlist": [
-    {"symbol": "AIR.PA", "name": "Airbus", "buy_below": 185, "stop": 168, "note": "Example buy zone"}
+    {"symbol": "AIR.PA", "name": "Airbus", "buy_below": 185, "stop": 168, "note": "Example fixed buy zone"}
   ],
   "events": [
     {"date": "2026-11-05", "event": "Bank of England rate decision", "gap_risk": "Medium"}

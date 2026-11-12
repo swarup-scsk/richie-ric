@@ -105,6 +105,50 @@ def _signed_money(v):
     return f"£{v:+,.0f}" if isinstance(v, (int, float)) else "-"
 
 
+def _proposals_block(props, ss, story):
+    """Plan-change proposals drafted by the AI, waiting for approval in the app."""
+    if not props:
+        return
+    import proposer
+    story.append(Paragraph(
+        f"Plan proposals awaiting you ({len(props)})", ss["H2"]))
+    story.append(Paragraph(
+        "Drafted by AI from your rules and the evidence cited. Nothing changes "
+        "until you approve it in the app's Proposals tab.", ss["Small"]))
+    story.append(Spacer(1, 4))
+    rows = [[Paragraph("<b>Stock</b>", ss["Cell"]),
+             Paragraph("<b>Change</b>", ss["Cell"]),
+             Paragraph("<b>Why / against / cancel if</b>", ss["Cell"])]]
+    for p in props:
+        label, before, after = proposer.describe_change(p)
+        srcs = ", ".join(s.get("publisher") or ("Market data" if s.get("n") == 0
+                                                else (s.get("title") or "")[:30])
+                         for s in p.get("sources", []))
+        rows.append([
+            Paragraph(f"<b>{p.get('name', p['symbol'])}</b><br/>"
+                      f"<font color='#6B7280'>{p.get('trigger', '')}</font>",
+                      ss["Cell"]),
+            Paragraph(f"{label}<br/><font color='#6B7280'>{before}</font> "
+                      f"&rarr; <b>{after}</b>", ss["Cell"]),
+            Paragraph(f"<b>Why:</b> {p['why']}<br/><b>Against:</b> "
+                      f"{p['against']}<br/><b>Cancel if:</b> {p['cancel_if']}"
+                      f"<br/><font color='#6B7280'>Sources: {srcs} · "
+                      f"expires {p.get('expires', '')[:10]}</font>",
+                      ss["CellMuted"]),
+        ])
+    t = Table(rows, colWidths=[38 * mm, 42 * mm, 98 * mm], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, 0), 0.4, MINT),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F9")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(t)
+
+
 def _considerations_block(cons, ss, story):
     story.append(Paragraph("Considerations to evaluate (your call)", ss["H2"]))
     story.append(Paragraph(
@@ -304,6 +348,7 @@ def render(model: dict, path: str):
     story.append(Paragraph("Snapshot", ss["H2"]))
     story.append(_snapshot_table(model.get("snapshot", {}), ss))
 
+    _proposals_block(model.get("proposals", []), ss, story)
     _considerations_block(model.get("considerations", {}), ss, story)
     _ideas_block(model.get("ideas", []), ss, story)
     _findings_block(model.get("findings", []), ss, story)

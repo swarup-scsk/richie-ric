@@ -32,9 +32,14 @@ def load_plan() -> dict:
         if os.path.exists(path):
             try:
                 with open(path, encoding="utf-8") as f:
-                    return json.load(f)
+                    plan = json.load(f)
             except (json.JSONDecodeError, OSError):
                 return {}
+            try:
+                import plan_rules
+                return plan_rules.resolve(plan)
+            except Exception:
+                return plan
     return {}
 
 
@@ -148,6 +153,36 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
     }
 
 
+def _run_proposer(df_pos, total, out_dir) -> list:
+    """Phase 1: draft plan-change proposals just before the PDF is built.
+    Saved to out/proposals.json (uploaded as the 'proposals' artifact for the
+    app to fetch). Non-fatal: any failure just means no proposals section."""
+    try:
+        import plan_store
+        import proposer
+        raw = {}
+        for name in ("trading_plan.json", "trading_plan.example.json"):
+            path = os.path.join(HERE, name)
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                break
+        previous = plan_store.fetch_latest_proposals(
+            os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY"))
+        doc = proposer.generate(df_pos, total, raw, report_data.quote,
+                                previous=previous)
+        with open(os.path.join(out_dir, "proposals.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
+        print(f"Proposals: {len(doc['items'])} pending, "
+              f"{len(doc['thrown_out'])} thrown out"
+              + (f" ({doc['skipped']})" if doc.get("skipped") else ""))
+        return doc["items"]
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: proposer unavailable: {type(e).__name__}: {e}")
+        return []
+
+
 def _resolve_focus():
     """Return (focus_label, should_run).
 
@@ -181,6 +216,7 @@ def main():
 
     out_dir = os.path.join(HERE, "out")
     os.makedirs(out_dir, exist_ok=True)
+    model["proposals"] = _run_proposer(df_pos, total, out_dir)
     stamp = dt.datetime.now(LONDON).strftime("%Y-%m-%d-%H%M")
     pdf_path = os.path.join(out_dir, f"portfolio-report-{stamp}.pdf")
     render_report_pdf.render(model, pdf_path)

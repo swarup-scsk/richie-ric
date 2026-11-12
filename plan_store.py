@@ -1,0 +1,216 @@
+"""Read/write the plan, record decisions, and sync with GitHub.
+
+- The laptop's trading_plan.json is the master copy.
+- Approving or rejecting a proposal writes the plan, appends one line to
+  decisions.jsonl (your trade journal of plan changes, git-ignored) and adds
+  the proposal key to plan["decided"] so it is never proposed again.
+- If a GitHub token is configured (.env: RICHIE_GITHUB_TOKEN, RICHIE_GITHUB_REPO), the plan
+  is pushed to the repo secret TRADING_PLAN_JSON so the morning report job
+  uses it, and the latest proposals are fetched from that job's artifact.
+
+Token: fine-grained, repo richie-ric only, permissions Actions: Read and
+Secrets: Read and write. It lives in .env on the laptop only.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import datetime as dt
+import io
+import json
+import os
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLAN_PATH = os.path.join(HERE, "trading_plan.json")
+LOCAL_PROPOSALS = os.path.join(HERE, "proposals.json")
+DECISIONS_LOG = os.path.join(HERE, "decisions.jsonl")
+DEFAULT_REPO = "swarup-scsk/richie-ric"
+SECRET_NAME = "TRADING_PLAN_JSON"
+DECIDED_KEEP = 200
+API = "https://api.github.com"
+
+
+# ---------------------------------------------------------------- plan file
+
+def plan_is_local() -> bool:
+    return os.path.exists(PLAN_PATH)
+
+
+def load_raw() -> dict:
+    with open(PLAN_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_raw(plan: dict) -> None:
+    tmp = PLAN_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(plan, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, PLAN_PATH)
+
+
+def _entry(plan: dict, prop: dict) -> dict:
+    if prop["list"] == "holdings":
+        return plan.setdefault("holdings", {}).setdefault(prop["symbol"], {})
+    for w in plan.setdefault("watchlist", []):
+        if w.get("symbol") == prop["symbol"]:
+            return w
+    raise KeyError(f"{prop['symbol']} is no longer on your watchlist")
+
+
+def apply_decision(plan: dict, prop: dict, action: str,
+                   edited_value=None, reason: str = "") -> tuple[dict, dict]:
+    """Return (new plan, decision record). action: approve | edit | reject."""
+    new = copy.deepcopy(plan)
+    entry = _entry(new, prop)
+    before = entry.get(prop["field"])
+    if action in ("approve", "edit"):
+        value = edited_value if action == "edit" else prop["new_rule"]
+        entry[prop["field"]] = value
+    now = dt.datetime.now(dt.timezone.utc)
+    record = {
+        "key": prop["key"], "id": prop["id"], "date": now.date().isoformat(),
+        "action": action,
+    }
+    decided = new.setdefault("decided", [])
+    decided.append(record)
+    new["decided"] = decided[-DECIDED_KEEP:]
+    log = {
+        "at": now.isoformat(), "action": action, "reason": reason,
+        "symbol": prop["symbol"], "name": prop.get("name"),
+        "field": prop["field"], "before": before,
+        "after": entry.get(prop["field"]),
+        "proposed": prop.get("new_rule"), "price_at": prop.get("price_at"),
+        "why": prop.get("why"), "model": prop.get("model"),
+        "proposal_id": prop["id"],
+    }
+    return new, log
+
+
+def append_log(record: dict) -> None:
+    with open(DECISIONS_LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+
+
+def read_log(limit: int = 50) -> list[dict]:
+    if not os.path.exists(DECISIONS_LOG):
+        return []
+    with open(DECISIONS_LOG, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    return rows[-limit:][::-1]
+
+
+# ---------------------------------------------------------------- GitHub
+
+def github_config() -> tuple[str | None, str]:
+    # Own variable name so a GITHUB_TOKEN set for other tools is never picked up
+    return (os.getenv("RICHIE_GITHUB_TOKEN"),
+            os.getenv("RICHIE_GITHUB_REPO", DEFAULT_REPO))
+
+
+def github_ready() -> bool:
+    return bool(github_config()[0])
+
+
+def _headers(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"}
+
+
+def sync_plan_secret(plan: dict) -> tuple[bool, str]:
+    """Encrypt the plan with the repo's public key and store it as the
+    TRADING_PLAN_JSON secret. Returns (ok, message)."""
+    token, repo = github_config()
+    if not token:
+        return False, "No RICHIE_GITHUB_TOKEN in .env"
+    try:
+        import requests
+        from nacl import encoding, public
+    except ImportError:
+        return False, "PyNaCl not installed (pip install pynacl)"
+    try:
+        r = requests.get(f"{API}/repos/{repo}/actions/secrets/public-key",
+                         headers=_headers(token), timeout=20)
+        if r.status_code != 200:
+            return False, f"GitHub refused the key lookup (HTTP {r.status_code})"
+        pk = r.json()
+        box = public.SealedBox(public.PublicKey(pk["key"].encode(),
+                                                encoding.Base64Encoder()))
+        payload = json.dumps(plan, ensure_ascii=False).encode()
+        enc = base64.b64encode(box.encrypt(payload)).decode()
+        r = requests.put(f"{API}/repos/{repo}/actions/secrets/{SECRET_NAME}",
+                         headers=_headers(token), timeout=20,
+                         json={"encrypted_value": enc, "key_id": pk["key_id"]})
+        if r.status_code in (201, 204):
+            return True, "Synced to GitHub"
+        return False, f"GitHub refused the update (HTTP {r.status_code})"
+    except Exception as e:  # noqa: BLE001
+        return False, f"Sync failed ({type(e).__name__})"
+
+
+def fetch_latest_proposals(token: str | None = None,
+                           repo: str | None = None) -> dict | None:
+    """Download proposals.json from the newest 'proposals' artifact.
+    Works in the app (token from .env) and in Actions (GITHUB_TOKEN)."""
+    if token is None:
+        token, repo = github_config()
+    repo = repo or DEFAULT_REPO
+    if not token:
+        return None
+    try:
+        import requests
+        r = requests.get(f"{API}/repos/{repo}/actions/artifacts",
+                         params={"name": "proposals", "per_page": 5},
+                         headers=_headers(token), timeout=20)
+        if r.status_code != 200:
+            return None
+        arts = [a for a in r.json().get("artifacts", []) if not a.get("expired")]
+        if not arts:
+            return None
+        arts.sort(key=lambda a: a.get("created_at", ""), reverse=True)
+        z = requests.get(arts[0]["archive_download_url"],
+                         headers=_headers(token), timeout=30)
+        if z.status_code != 200:
+            return None
+        with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+            name = next((n for n in zf.namelist() if n.endswith(".json")), None)
+            return json.loads(zf.read(name)) if name else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def load_local_proposals() -> dict | None:
+    if not os.path.exists(LOCAL_PROPOSALS):
+        return None
+    try:
+        with open(LOCAL_PROPOSALS, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def save_local_proposals(doc: dict) -> None:
+    with open(LOCAL_PROPOSALS, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
+
+
+def pending(plan: dict, *docs) -> list[dict]:
+    """Undecided, unexpired proposals from all sources, newest first,
+    one per (symbol, field)."""
+    decided = {d.get("key") for d in (plan or {}).get("decided") or []}
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    seen, out = set(), []
+    items = [p for doc in docs if doc for p in doc.get("items", [])]
+    items.sort(key=lambda p: p.get("created", ""), reverse=True)
+    for p in items:
+        if p.get("key") in decided or (p.get("expires") or "") < now:
+            continue
+        k = (p["symbol"], p["field"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(p)
+    return out

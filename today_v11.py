@@ -12,6 +12,7 @@ import datetime as dt
 import pandas as pd
 import streamlit as st
 
+import plan_rules
 import portfolio_facts
 import today_page  # reuse load_plan, _render_considerations, _render_ideas
 
@@ -59,7 +60,10 @@ def _holdings_table(df_pos, base, hold_rules, quote):
             f"<td style='{td}text-align:right;'>{_pct_html(r['Gain/Loss %'])}</td>"
             f"<td style='{td}'><span style='font-size:10.5px;font-weight:600;"
             f"border-radius:5px;padding:1px 7px;color:{bs};'>{label}</span>"
-            f"</td></tr>")
+            + (f"<div style='font-size:10.5px;color:#8a93a0;margin-top:2px;'>"
+               f"{plan_rules.short_text(rule)}</div>" if rule and
+               plan_rules.short_text(rule) else "")
+            + "</td></tr>")
     h.append("</table>")
     st.markdown("".join(h), unsafe_allow_html=True)
     st.caption("Concentration, drawdown and plan status folded into one table.")

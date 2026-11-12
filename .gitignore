@@ -19,3 +19,8 @@ trading_plan.json
 # Generated report PDFs - never commit financial data
 out/
 *.pdf
+
+# Plan proposals and your decision log - keep local
+proposals.json
+decisions.jsonl
+trading_plan.json.tmp

@@ -20,6 +20,7 @@ import streamlit as st
 import ai_summary
 import screeners
 import t212_client as t212
+import proposals_page
 import today_page
 import yahoo_data as yd
 
@@ -134,19 +135,20 @@ px.defaults.color_discrete_sequence = [
 
 PAGE_WELCOME = "🏠 Welcome"
 PAGE_TODAY = "🎯 Today"
+PAGE_PROPOSALS = "📥 Proposals"
 PAGE_PORTFOLIO = "📈 My Portfolio"
 PAGE_DIVERSIFY = "🧩 Diversification"
 PAGE_RESEARCH = "🔬 Research a Stock"
 PAGE_HUNT = "🔍 Bargain Hunt"
 PAGE_INCOME = "💰 Income & History"
-PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
+PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PROPOSALS, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
          PAGE_HUNT, PAGE_INCOME]
 
 # v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
 PAGE_EXPLORE = "🔭 Explore"
 # v1.1 IA: 3 tabs. Diversification + Income fold under Portfolio; Research +
 # Bargain Hunt fold under Explore; Welcome folds into the connect gate.
-PAGES_V11 = [PAGE_TODAY, PAGE_PORTFOLIO, PAGE_EXPLORE]
+PAGES_V11 = [PAGE_TODAY, PAGE_PROPOSALS, PAGE_PORTFOLIO, PAGE_EXPLORE]
 
 # A short pause before the numbers: this app is for patient, informed
 # decisions, not impulse trading. Shown once per browser session.
@@ -202,9 +204,10 @@ if "symbol" in st.query_params:
 if "page" not in st.session_state:
     st.session_state["page"] = PAGE_WELCOME
 
-# v1.1 layout toggle (A/B). URL ?v=1.1 opts in once; the sidebar toggle rules.
-if "v11" not in st.session_state and st.query_params.get("v") == "1.1":
-    st.session_state["v11"] = True
+# v1.1 is the default layout. URL ?v=1.0 opts back into the classic layout
+# once; after that the sidebar toggle rules.
+if "v11" not in st.session_state:
+    st.session_state["v11"] = st.query_params.get("v") != "1.0"
 
 if "grounding_quote" not in st.session_state:
     st.session_state["grounding_quote"] = random.choice(GROUNDING_QUOTES)
@@ -448,9 +451,9 @@ elif auto:
     st.sidebar.caption("Auto-refresh needs Streamlit 1.37 or newer: run "
                        "pip install -U streamlit.")
 
-st.sidebar.toggle("✨ Try v1.1 (new layout)", key="v11",
-                  help="Preview the redesigned Today and Explore. "
-                       "Toggle off to return to v1.0.")
+st.sidebar.toggle("✨ v1.1 layout", key="v11",
+                  help="The current layout. Toggle off for the classic v1.0 "
+                       "layout.")
 
 if st.sidebar.button("🔑 Configure key"):
     st.session_state["show_gate"] = True
@@ -622,8 +625,11 @@ if v11 and st.session_state.get("page") in (PAGE_DIVERSIFY, PAGE_INCOME):
     st.session_state["page"] = PAGE_PORTFOLIO
 if st.session_state.get("page") not in nav_pages:
     st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
+_n_props = proposals_page.pending_count()
 page = st.radio("Navigation", nav_pages, horizontal=True,
-                label_visibility="collapsed", key="page")
+                label_visibility="collapsed", key="page",
+                format_func=lambda p: (f"{p} ({_n_props})"
+                                       if p == PAGE_PROPOSALS and _n_props else p))
 st.divider()
 
 # v1.1 sub-tabs route to the existing page blocks (no duplicate logic)
@@ -702,6 +708,9 @@ if page == PAGE_WELCOME:
 
 
 # ---------- Page: Today ----------
+
+elif page == PAGE_PROPOSALS:
+    proposals_page.render(df_pos, total, quote)
 
 elif page == PAGE_TODAY:
     if v11:
