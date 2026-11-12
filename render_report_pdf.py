@@ -21,6 +21,25 @@ RED = colors.HexColor("#D1495B")
 _SEV_COLOR = {"high": RED, "medium": colors.HexColor("#E08A00"),
               "low": colors.HexColor("#B59A00"), "info": GREY}
 
+SELL_RED = "#B3261E"
+BUY_GREEN = "#0F7B3F"
+
+# one colour per strategy so a tag is a visual cue, not just text
+_TAG_COLOR = {
+    "Bargain": "#0E7C86",
+    "Deep value": "#0F7B3F",
+    "Quality compounder": "#3F3FA3",
+    "Momentum": "#C2600A",
+    "Dip in uptrend": "#1F6FEB",
+    "Sharp fall": "#B3261E",
+}
+
+
+def _tag_markup(tags):
+    sep = " <font color='#C8CDD3'>&middot;</font> "
+    return sep.join(
+        f"<font color='{_TAG_COLOR.get(t, '#333333')}'>{t}</font>" for t in tags)
+
 
 def _styles():
     ss = getSampleStyleSheet()
@@ -35,6 +54,10 @@ def _styles():
                           fontSize=9.5, leading=13, alignment=TA_LEFT))
     ss.add(ParagraphStyle("Small", parent=ss["Normal"], textColor=GREY,
                           fontSize=8, leading=11))
+    ss.add(ParagraphStyle("Cell", parent=ss["Normal"], textColor=INK,
+                          fontSize=8.5, leading=10.5))
+    ss.add(ParagraphStyle("CellMuted", parent=ss["Normal"], textColor=GREY,
+                          fontSize=8, leading=10))
     return ss
 
 
@@ -86,25 +109,43 @@ def _considerations_block(cons, ss, story):
     story.append(Paragraph("Considerations to evaluate (your call)", ss["H2"]))
     story.append(Paragraph(
         "Matched against the stops, trims and buy zones in your own plan. "
-        "These are observations, not recommendations. Every trade is your "
-        "decision, in the Trading 212 app.", ss["Small"]))
+        "Observations, not recommendations.", ss["Small"]))
     story.append(Spacer(1, 4))
 
-    def _list(title, items):
-        story.append(Paragraph(title, ss["Body"]))
-        if not items:
-            story.append(Paragraph("<i>Nothing flagged against your plan.</i>",
-                                   ss["Small"]))
-            return
+    sell, buy = cons.get("sell", []), cons.get("buy", [])
+    if not sell and not buy:
+        story.append(Paragraph("Nothing flagged against your plan today.",
+                               ss["Body"]))
+        return
+
+    rows = [[Paragraph("<b>Action</b>", ss["Cell"]),
+             Paragraph("<b>Name</b>", ss["Cell"]),
+             Paragraph("<b>Signal</b>", ss["Cell"]),
+             Paragraph("<b>Detail</b>", ss["Cell"])]]
+
+    def _add(items, label, colour):
         for it in items:
-            story.append(Paragraph(
-                f"<b>{it['subject']}</b> &nbsp;<font color='#00855f'>"
-                f"{it['status']}</font><br/>{it['detail']}", ss["Body"]))
-            story.append(Spacer(1, 2))
+            rows.append([
+                Paragraph(f"<font color='{colour}'><b>{label}</b></font>", ss["Cell"]),
+                Paragraph(it["subject"], ss["Cell"]),
+                Paragraph(it["status"], ss["Cell"]),
+                Paragraph(it.get("detail", ""), ss["CellMuted"]),
+            ])
 
-    _list("To review for trimming or exit:", cons.get("sell", []))
-    story.append(Spacer(1, 4))
-    _list("To review for buying or adding:", cons.get("buy", []))
+    _add(sell, "Trim / exit", SELL_RED)
+    _add(buy, "Buy / add", BUY_GREEN)
+
+    t = Table(rows, colWidths=[24 * mm, 40 * mm, 34 * mm, 80 * mm], repeatRows=1)
+    t.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, 0), 0.4, MINT),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F9")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(t)
 
 
 def _findings_block(findings, ss, story):
@@ -183,18 +224,37 @@ def _ideas_block(ideas, ss, story):
         story.append(Paragraph(
             "No idea candidates were available for this run.", ss["Body"]))
         return
+
+    rows = [[Paragraph("<b>Name</b>", ss["Cell"]),
+             Paragraph("<b>Price</b>", ss["Cell"]),
+             Paragraph("<b>Strategy tags</b>", ss["Cell"]),
+             Paragraph("<b>Why</b>", ss["Cell"]),
+             Paragraph("<b>Held</b>", ss["Cell"])]]
     for it in ideas:
-        tags = " · ".join(it.get("tags", []))
-        held = ("  <font color='#B59A00'>you already hold this</font>"
-                if it.get("held") else "")
-        price = (f" @ {it['price']:,.2f}"
-                 if isinstance(it.get("price"), (int, float)) else "")
-        why = (f"<br/><font color='#6B7280'>{it['why']}</font>"
-               if it.get("why") else "")
-        story.append(Paragraph(
-            f"<b>{it['name']}</b>{price} &nbsp;"
-            f"<font color='#00855f'>[{tags}]</font>{held}{why}", ss["Body"]))
-        story.append(Spacer(1, 2))
+        price = (f"{it['price']:,.2f}"
+                 if isinstance(it.get("price"), (int, float)) else "-")
+        held = "<font color='#0F7B3F'><b>&#10003;</b></font>" if it.get("held") else ""
+        rows.append([
+            Paragraph(f"<b>{it['name']}</b>", ss["Cell"]),
+            Paragraph(price, ss["Cell"]),
+            Paragraph(_tag_markup(it.get("tags", [])), ss["Cell"]),
+            Paragraph(it.get("why", ""), ss["CellMuted"]),
+            Paragraph(held, ss["Cell"]),
+        ])
+    t = Table(rows, colWidths=[40 * mm, 18 * mm, 44 * mm, 62 * mm, 14 * mm],
+              repeatRows=1)
+    t.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, 0), 0.4, MINT),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F6F7F9")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("ALIGN", (4, 0), (4, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(t)
 
 
 def _appendix_block(idea_tags, ss, story):
@@ -238,8 +298,6 @@ def render(model: dict, path: str):
         story.append(Paragraph("Breakdowns", ss["H2"]))
         _weights_table("By sector", bd.get("sector", []), ss, story)
         _weights_table("By country", bd.get("country", []), ss, story)
-
-    _holdings_table(model.get("holdings", []), ss, story)
 
     _appendix_block(model.get("idea_tags", []), ss, story)
 

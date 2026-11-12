@@ -20,7 +20,9 @@ DEFAULT_TO = "swarup001@gmail.com"
 
 
 def send(pdf_path: str, subject: str, body: str = "") -> None:
-    password = os.getenv("GMAIL_APP_PASSWORD", "").strip()
+    # Gmail shows the app password in groups of four; the real value has no
+    # spaces, so strip any the user pasted in.
+    password = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
     sender = os.getenv("GMAIL_USER", DEFAULT_FROM).strip()
     recipient = os.getenv("REPORT_TO", DEFAULT_TO).strip()
     if not password:
