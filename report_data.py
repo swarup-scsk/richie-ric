@@ -13,6 +13,7 @@ import os
 
 import pandas as pd
 
+import holdings
 import t212_client as t212
 import yahoo_data as yd
 
@@ -52,6 +53,7 @@ def _instrument_lookup(key, secret, env) -> dict:
             i["ticker"]: {
                 "name": i.get("name") or i.get("shortName") or i["ticker"],
                 "currency": i.get("currencyCode"),
+                "short_name": i.get("shortName"),
             }
             for i in t212.get_instruments(key, secret, env)
         }
@@ -60,40 +62,8 @@ def _instrument_lookup(key, secret, env) -> dict:
 
 
 def _enrich(pos: list, lookup: dict) -> pd.DataFrame:
-    """Mirror of app.enrich_positions() (dual-schema: nested + flat)."""
-    rows = []
-    for p in pos:
-        inst = p.get("instrument") or {}
-        t = inst.get("ticker") or p.get("ticker", "")
-        meta = lookup.get(t, {})
-        name = inst.get("name") or meta.get("name", t)
-        ccy = inst.get("currency") or meta.get("currency")
-        ysym = yd.map_ticker(t, ccy)
-        q = quote(ysym) if ysym else {}
-        last = q.get("last_price")
-        prev = q.get("previous_close")
-        day_pct = ((last - prev) / prev * 100) if last and prev else None
-        qty = p.get("quantity") or 0
-        cur = p.get("currentPrice") or last or 0
-        avg = p.get("averagePricePaid") or p.get("averagePrice") or 0
-        wi = p.get("walletImpact") or {}
-        value = wi.get("currentValue")
-        if value is None:
-            value = qty * cur
-        cost = wi.get("totalCost")
-        pnl = wi.get("unrealizedProfitLoss", p.get("ppl"))
-        pnl_pct = (pnl / cost * 100) if pnl is not None and cost else None
-        rows.append({
-            "Name": name, "Yahoo": ysym or "unmapped", "T212 ticker": t,
-            "Shares": qty, "Avg buy price": avg, "Price now": cur,
-            "Today": day_pct, "Worth now": value, "You paid": cost,
-            "Gain/Loss": pnl, "Gain/Loss %": pnl_pct,
-            "CCY": ccy or q.get("currency"),
-        })
-    df = pd.DataFrame(rows)
-    if not df.empty:
-        df = df.sort_values("Worth now", ascending=False).reset_index(drop=True)
-    return df
+    """Same builder as the app (holdings.py), so the report matches the screen."""
+    return holdings.build_positions(pos, lookup, quote)
 
 
 def load_portfolio():

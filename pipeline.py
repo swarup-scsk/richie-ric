@@ -159,7 +159,47 @@ def alert_email_body(alerts: list[dict]) -> str:
 
 
 def resolve(plan: dict) -> dict:
-    try:
-        return plan_rules.resolve(plan)
-    except Exception:  # noqa: BLE001
-        return plan
+    return plan_rules.resolve(plan)  # never raises; unresolved levels are flagged
+
+
+# ---------------------------------------------------------------- look-through
+
+_ALIASES = {"GOOG": "GOOGL", "BRK.B": "BRK-B"}
+
+
+def fund_lookthrough(df_pos, total, min_fund_weight: float = 1.0,
+                     top_holdings=None) -> dict:
+    """Single-stock exposure including what your index funds hold.
+    Uses each fund's top holdings from Yahoo (usually the top 10), so it is a
+    floor, not the full picture. Returns {sym: {"direct", "funds", "total"}}."""
+    if df_pos is None or df_pos.empty or not total:
+        return {}
+
+    def _top(sym):
+        if top_holdings:
+            return top_holdings(sym)
+        try:
+            import yfinance as yf
+            th = yf.Ticker(sym).funds_data.top_holdings
+            return {str(i): float(th.loc[i].iloc[0]) for i in th.index}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    direct, via = {}, {}
+    for _, r in df_pos.iterrows():
+        sym, w = r["Yahoo"], float(r["Worth now"]) / total * 100
+        if not sym or sym == "unmapped":
+            continue
+        if portfolio_facts._is_fund(r["Name"]):
+            if w < min_fund_weight:
+                continue
+            for h, frac in (_top(sym) or {}).items():
+                h = _ALIASES.get(h, h)
+                via[h] = via.get(h, 0.0) + w * frac
+        else:
+            direct[_ALIASES.get(sym, sym)] = direct.get(_ALIASES.get(sym, sym), 0.0) + w
+    out = {}
+    for s in set(direct) | set(via):
+        d, f = round(direct.get(s, 0.0), 2), round(via.get(s, 0.0), 2)
+        out[s] = {"direct": d, "funds": f, "total": round(d + f, 2)}
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]["total"])[:15])

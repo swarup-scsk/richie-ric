@@ -24,15 +24,26 @@ CURRENCY_SUFFIX = {
 }
 
 
-def map_ticker(t212_ticker: str, currency: str | None = None) -> str | None:
-    """Best-effort map of a Trading 212 ticker to a Yahoo Finance symbol."""
+_SHORT_OK = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,9}$")
+
+
+def map_ticker(t212_ticker: str, currency: str | None = None,
+               short_name: str | None = None) -> str | None:
+    """Best-effort map of a Trading 212 ticker to a Yahoo Finance symbol.
+
+    Trading 212 keeps a stock's ORIGINAL ticker after a rename (MP Materials
+    is FVAC_US_EQ, Meta is FB_US_EQ), so for US listings the instrument's
+    current shortName wins when it looks like a ticker. The caller then
+    verifies the price against Trading 212's own (see holdings.py)."""
     if t212_ticker in MANUAL_OVERRIDES:
         return MANUAL_OVERRIDES[t212_ticker]
+    short = (short_name or "").strip().upper()
+    short = short if _SHORT_OK.match(short) else ""
 
-    # US equities: AAPL_US_EQ -> AAPL
-    m = re.match(r"^([A-Z0-9.]+)_US_EQ$", t212_ticker)
+    # US equities: AAPL_US_EQ -> AAPL (or the current shortName)
+    m = re.match(r"^([A-Z0-9.]+)_US_EQ$", t212_ticker or "")
     if m:
-        return m.group(1).replace(".", "-")  # BRK.B -> BRK-B on Yahoo
+        return (short or m.group(1)).replace(".", "-")  # BRK.B -> BRK-B
 
     # London listings: VODl_EQ (lowercase l suffix) -> VOD.L
     m = re.match(r"^([A-Z0-9]+)l_EQ$", t212_ticker)
@@ -59,7 +70,26 @@ def map_ticker(t212_ticker: str, currency: str | None = None) -> str | None:
             return stripped + suffix
         return stripped
 
+    # Unrecognised ticker shape: fall back to the shortName for US dollars
+    if short and (currency or "").upper() == "USD":
+        return short.replace(".", "-")
     return None
+
+
+def alternative_symbols(t212_ticker: str, currency: str | None,
+                        short_name: str | None, first: str | None) -> list[str]:
+    """Other plausible Yahoo symbols to try when the first fails the price check."""
+    out = []
+    m = re.match(r"^([A-Z0-9.]+)_US_EQ$", t212_ticker or "")
+    if m:
+        out.append(m.group(1).replace(".", "-"))
+    short = (short_name or "").strip().upper()
+    if _SHORT_OK.match(short):
+        if m or (currency or "").upper() == "USD":
+            out.append(short.replace(".", "-"))
+        elif first and "." in first:
+            out.append(short + first[first.index("."):])
+    return [s for s in dict.fromkeys(out) if s and s != first]
 
 
 def get_quote(symbol: str) -> dict:

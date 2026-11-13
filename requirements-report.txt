@@ -8,3 +8,4 @@ truststore>=0.9
 lxml>=5.0
 reportlab>=4.0
 tzdata>=2024.1
+pynacl>=1.5

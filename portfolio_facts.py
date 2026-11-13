@@ -63,6 +63,8 @@ def holding_status(price, rule: dict, near_pct: float = PLAN_NEAR_PCT):
     """Status of a HELD position against its plan levels -> (label, severity)."""
     if price is None:
         return "No price", "info"
+    if "stop" in (rule.get("_unresolved") or []):
+        return "Stop not checked: no price history", "warning"
     stop = rule.get("stop")
     if stop and price <= stop:
         return "Stop hit: sell per plan", "error"
@@ -83,6 +85,8 @@ def watch_status(price, rule: dict, near_pct: float = PLAN_NEAR_PCT):
     """Status of a WATCHLIST stock against its buy plan -> (label, severity)."""
     if price is None:
         return "No price", "info"
+    if "buy_below" in (rule.get("_unresolved") or []):
+        return "Buy level not checked: no price history", "warning"
     stop = rule.get("stop")
     if stop and price <= stop:
         return "Below stop: plan void", "error"

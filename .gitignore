@@ -24,3 +24,6 @@ out/
 proposals.json
 decisions.jsonl
 trading_plan.json.tmp
+
+# Daily idea-screen cache
+.cache/

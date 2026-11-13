@@ -18,6 +18,7 @@ import requests
 import streamlit as st
 
 import ai_summary
+import holdings
 import screeners
 import t212_client as t212
 import plan_page
@@ -271,6 +272,7 @@ def instrument_lookup(key, secret, env) -> dict:
             i["ticker"]: {
                 "name": i.get("name") or i.get("shortName") or i["ticker"],
                 "currency": i.get("currencyCode"),
+                "short_name": i.get("shortName"),
             }
             for i in t212.get_instruments(key, secret, env)
         }
@@ -531,48 +533,9 @@ lookup = instrument_lookup(KEY, SECRET, ENV)
 
 
 def enrich_positions(pos: list) -> pd.DataFrame:
-    """Handles both the current live API schema (nested instrument +
-    walletImpact) and the older flat schema."""
-    rows = []
-    for p in pos:
-        inst = p.get("instrument") or {}
-        t = inst.get("ticker") or p.get("ticker", "")
-        meta = lookup.get(t, {})
-        name = inst.get("name") or meta.get("name", t)
-        ccy = inst.get("currency") or meta.get("currency")
-        ysym = yd.map_ticker(t, ccy)
-        q = quote(ysym) if ysym else {}
-        last = q.get("last_price")
-        prev = q.get("previous_close")
-        day_pct = ((last - prev) / prev * 100) if last and prev else None
-        qty = p.get("quantity") or 0
-        cur = p.get("currentPrice") or last or 0
-        avg = p.get("averagePricePaid") or p.get("averagePrice") or 0
-        wi = p.get("walletImpact") or {}
-        value = wi.get("currentValue")
-        if value is None:
-            value = qty * cur
-        cost = wi.get("totalCost")
-        pnl = wi.get("unrealizedProfitLoss", p.get("ppl"))
-        pnl_pct = (pnl / cost * 100) if pnl is not None and cost else None
-        rows.append({
-            "Name": name,
-            "Yahoo": ysym or "unmapped",
-            "T212 ticker": t,
-            "Shares": qty,
-            "Avg buy price": avg,
-            "Price now": cur,
-            "Today": day_pct,
-            "Worth now": value,
-            "You paid": cost,
-            "Gain/Loss": pnl,
-            "Gain/Loss %": pnl_pct,
-            "CCY": ccy or q.get("currency"),
-        })
-    df = pd.DataFrame(rows)
-    if not df.empty:
-        df = df.sort_values("Worth now", ascending=False).reset_index(drop=True)
-    return df
+    """Holdings table with a price-checked Yahoo symbol per row. Shared with
+    the GitHub job (holdings.py) so the app and the report always agree."""
+    return holdings.build_positions(pos, lookup, quote)
 
 
 @st.cache_data(ttl=300, show_spinner="Updating prices...")
@@ -584,6 +547,15 @@ def load_positions_df(key, secret, env):
 
 
 df_pos = load_positions_df(KEY, SECRET, ENV)
+# Plan checks use Trading 212's own price for holdings, Yahoo for the rest
+live_quote = holdings.make_live_quote(df_pos, quote)
+# If Yahoo history is blocked here, rule-based stops fall back to the levels
+# the daily run calculated (never silently unchecked).
+try:
+    import plan_rules
+    plan_rules.set_fallback(plan_page._run_summary())
+except Exception:  # noqa: BLE001
+    pass
 
 if show_diag:
     st.markdown("### 🔧 Diagnostics (raw API responses)")
@@ -715,14 +687,14 @@ if page == PAGE_WELCOME:
 # ---------- Page: Today ----------
 
 elif page == PAGE_PLAN:
-    plan_page.render(df_pos, total, quote)
+    plan_page.render(df_pos, total, live_quote)
 
 elif page == PAGE_TODAY:
     if v11:
         import today_v11
-        today_v11.render(df_pos, total, free, quote, research_link, profile)
+        today_v11.render(df_pos, total, free, live_quote, research_link, profile)
     else:
-        today_page.render(df_pos, total, free, quote, research_link, profile)
+        today_page.render(df_pos, total, free, live_quote, research_link, profile)
 
 
 # ---------- Page: My Portfolio ----------

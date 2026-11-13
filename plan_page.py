@@ -27,6 +27,7 @@ import plan_store
 import portfolio_facts
 import proposals_page
 import proposer
+import holdings as holdings_mod
 
 HOLD_FIELDS = [("stop", "Stop"), ("add_below", "Add below"), ("trim_above", "Trim above")]
 WANT_FIELDS = [("buy_below", "Buy below"), ("buy_below_2", "Second buy"),
@@ -104,7 +105,7 @@ def _table(headers, rows) -> str:
     return "".join(h)
 
 
-def _limits(plan: dict, df_pos, total):
+def _limits(plan: dict, df_pos, total, look: dict | None = None):
     limits = plan.get("limits") or {}
     single = limits.get("single_stock_max_pct")
     trade = limits.get("max_trade_pct")
@@ -118,7 +119,12 @@ def _limits(plan: dict, df_pos, total):
         if not stocks.empty:
             i = stocks["Worth now"].idxmax()
             top_name = stocks.loc[i, "Name"]
+            top_sym = stocks.loc[i, "Yahoo"]
             top_w = float(stocks.loc[i, "Worth now"]) / total * 100
+            via = ((look or {}).get(top_sym) or {}).get("funds") or 0
+            if via >= 0.1:
+                top_w += via
+                top_name = f"{top_name} (incl. {via:.1f}% via funds)"
         gold_w = float(df_pos.loc[is_gold, "Worth now"].sum()) / total * 100
 
     st.markdown("#### Your limits")
@@ -139,6 +145,13 @@ def _limits(plan: dict, df_pos, total):
           top_name.split(" (")[0] if top_name else "Largest")
     _card(c2, "Max per trade", trade, None, "")
     _card(c3, "Max in gold", gold, gold_w, "Now")
+    if look:
+        top = [f"{s} {v['total']:.1f}% ({v['direct']:.1f}% direct + "
+               f"{v['funds']:.1f}% via funds)"
+               for s, v in list(look.items())[:3] if v.get("funds")]
+        if top:
+            st.caption("Biggest single-company exposures, counting the top "
+                       "holdings of your index funds: " + " · ".join(top))
     if limits.get("_note"):
         st.caption(limits["_note"])
 
@@ -192,9 +205,29 @@ def _load_plan(local: bool) -> dict:
         return {}
 
 
+def _owner_gate() -> bool:
+    """Online app only: unlock your plan with RR_OWNER_PASSCODE."""
+    import hmac
+    import remote_store
+    code = os.getenv("RR_OWNER_PASSCODE")
+    if not (remote_store.enabled() and code):
+        return False
+    with st.form("rr_unlock"):
+        st.markdown("**Unlock your plan** to approve proposals from here.")
+        entered = st.text_input("Owner passcode", type="password")
+        if st.form_submit_button("Unlock", type="primary"):
+            if hmac.compare_digest(entered.encode(), code.encode()):
+                st.session_state["rr_owner"] = True
+                st.rerun()
+            st.error("That passcode didn't match.")
+    return True
+
+
 def render(df_pos, total, quote):
     st.markdown("## My Plan")
     local = plan_store.plan_is_local()
+    if not local and _owner_gate():
+        return
     live = df_pos is not None and not df_pos.empty
     owned = ({s for s in df_pos["Yahoo"] if s and s != "unmapped"} if live else set())
     names = {r["Yahoo"]: r["Name"] for _, r in df_pos.iterrows()} if live else {}
@@ -231,19 +264,27 @@ def render(df_pos, total, quote):
         st.caption(_last_run_line(summary))
 
     if local:
-        when = dt.datetime.fromtimestamp(os.path.getmtime(plan_store.PLAN_PATH))
+        src = plan_store.LAST_SOURCE
+        where = (f"stored on GitHub (version {raw.get('_rev', 1)}), the one copy "
+                 "the app, the online app and the daily run all use"
+                 if src == "github" else f"read from {src}")
         st.caption(f"Your rules and the AI's suggested changes, in one place · "
-                   f"plan last saved {when:%a %d %b, %H:%M}. Levels are in each "
-                   "stock's own units (pence for London, euros for Paris and "
-                   "Frankfurt, dollars for US).")
+                   f"plan {where}. Levels are in each stock's own units (pence "
+                   "for London, euros for Paris and Frankfurt, dollars for US).")
+        if src.startswith("laptop (GitHub"):
+            st.warning("Couldn't reach the GitHub copy of your plan, so this "
+                       "is the laptop backup. Changes are saved locally only.")
+        bad = holdings_mod.mismatches(df_pos)
+        if bad:
+            st.warning("Price check failed for " + ", ".join(bad) + ": the "
+                       "Yahoo symbol doesn't match Trading 212's price, so "
+                       "Trading 212's price is used and Today % is hidden. "
+                       "Add the right symbol to MANUAL_OVERRIDES in yahoo_data.py.")
     else:
         st.info("Showing the **example plan**. Your own plan and proposals "
                 "live in the app on your laptop.")
 
-    try:
-        plan = plan_rules.resolve(raw)
-    except Exception:  # noqa: BLE001
-        plan = raw
+    plan = plan_rules.resolve(raw)  # never raises; unresolved levels flagged
 
     # ---------------- 1. proposals
     items = proposals_page.pending_items() if local else []
@@ -254,7 +295,7 @@ def render(df_pos, total, quote):
     changes = _last_changes() if local else {}
 
     # ---------------- 2. limits
-    _limits(plan, df_pos, total)
+    _limits(plan, df_pos, total, (summary or {}).get("lookthrough") if local else None)
 
     # ---------------- 3. holdings (live positions)
     holds = plan.get("holdings") or {}
@@ -371,7 +412,7 @@ def render(df_pos, total, quote):
 
     # ---------------- 6. settings, log, help
     if local:
-        proposals_page.render_footer()
+        proposals_page.render_footer(quote)
     with st.expander("How levels can be set"):
         st.markdown(
             "- **Fixed**: a price you choose, e.g. buy below 1,340p.\n"

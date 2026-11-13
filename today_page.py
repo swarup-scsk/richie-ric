@@ -162,11 +162,8 @@ def load_plan() -> tuple[dict, bool]:
     average buy zones...) are resolved to today's numbers here, so every
     consumer below works on plain numbers."""
     plan, is_example = _load_plan_file()
-    try:
-        plan = plan_rules.resolve(plan)
-    except Exception:
-        pass  # a rule that can't resolve must never break the page
-    return plan, is_example
+    # never raises: a level that can't be calculated is flagged, not dropped
+    return plan_rules.resolve(plan), is_example
 
 
 def _note_with_basis(rule: dict) -> str:
@@ -176,9 +173,17 @@ def _note_with_basis(rule: dict) -> str:
 
 
 def _load_plan_file() -> tuple[dict, bool]:
-    """Return (plan, is_example) exactly as written in the file."""
-    path, is_example = (PLAN_PATH, False) if os.path.exists(PLAN_PATH) \
-        else (EXAMPLE_PATH, True)
+    """Return (plan, is_example) exactly as stored (GitHub master or the
+    laptop file), or the example plan when yours isn't available here."""
+    import plan_store
+    if plan_store.plan_is_local():
+        try:
+            return plan_store.load_raw(), False
+        except json.JSONDecodeError as e:
+            st.error(f"Your trading plan has a formatting error (line {e.lineno}, "
+                     f"column {e.colno}). Fix it and refresh.")
+            return {}, False
+    path, is_example = EXAMPLE_PATH, True
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f), is_example

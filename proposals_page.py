@@ -56,10 +56,12 @@ def _decide(prop: dict, action: str, value=None, reason: str = ""):
     except KeyError as e:
         st.session_state["pp_error"] = str(e).strip("'\"")
         return
-    plan_store.save_raw(new)
+    msg = plan_store.save_and_sync(new)
+    if msg.startswith("⚠️"):
+        st.session_state["pp_error"] = msg
+        return
     plan_store.append_log(record)
-    ok, msg = (plan_store.sync_plan_secret(new) if plan_store.github_ready()
-               else (False, "Saved on this laptop only (no GitHub token)"))
+    ok = True
     label, _, after = proposer.describe_change(prop)
     if action == "edit":
         after = proposer._num(value)
@@ -89,11 +91,14 @@ def _undo():
     u = st.session_state.pop("pp_undo", None)
     if not u:
         return
-    plan_store.save_raw(u["before"])
+    restored = dict(u["before"])
+    restored["_rev"] = plan_store.load_raw().get("_rev")  # undo the latest save only
+    msg = plan_store.save_and_sync(restored)
+    if msg.startswith("⚠️"):
+        st.session_state["pp_error"] = msg
+        return
     plan_store.append_log({"at": dt.datetime.now(dt.timezone.utc).isoformat(),
                            "action": "undo", "proposal_id": u["prop_id"]})
-    if plan_store.github_ready():
-        plan_store.sync_plan_secret(u["before"])
     st.toast("Undone. The plan is back as it was.")
 
 
@@ -226,9 +231,7 @@ def _settings_panel():
                      use_container_width=True):
             raw.setdefault("settings", {})["llm"] = {"provider": prov,
                                                      "model": model}
-            plan_store.save_raw(raw)
-            ok, msg = (plan_store.sync_plan_secret(raw) if plan_store.github_ready()
-                       else (False, "saved on this laptop only"))
+            msg = plan_store.save_and_sync(raw)
             st.toast(f"Settings saved · {msg}")
         st.caption("The report job reads the same setting from your synced plan, "
                    "so the app and the morning PDF always use one model.")
@@ -277,7 +280,19 @@ def render_inbox(df_pos, total, quote, items: list):
         _card(p)
 
 
-def render_footer():
+def _since(r: dict, quote) -> str:
+    """How the price has moved since an approved change: the start of
+    measuring whether the AI's proposals help."""
+    if not quote or r.get("action") not in ("approve", "edit"):
+        return ""
+    then = r.get("price_at")
+    now = (quote(r.get("symbol")) or {}).get("last_price") if r.get("symbol") else None
+    if not then or not now:
+        return ""
+    return f"{(now - then) / then * 100:+.1f}%"
+
+
+def render_footer(quote=None):
     """AI settings and the decision log, shown at the bottom of My Plan."""
     _settings_panel()
     log = plan_store.read_log(20)
@@ -288,6 +303,7 @@ def render_footer():
                      "Field": r.get("field") or "",
                      "Before": proposer._num(r.get("before")) if r.get("before") is not None else "",
                      "After": proposer._num(r.get("after")) if r.get("after") is not None else "",
+                     "Since": _since(r, quote),
                      "Reason": r.get("reason") or ""}
                     for r in log]
             st.dataframe(rows, hide_index=True, use_container_width=True)

@@ -22,6 +22,8 @@ import json
 import os
 import zipfile
 
+import remote_store
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAN_PATH = os.path.join(HERE, "trading_plan.json")
 LOCAL_PROPOSALS = os.path.join(HERE, "proposals.json")
@@ -34,21 +36,78 @@ API = "https://api.github.com"
 
 # ---------------------------------------------------------------- plan file
 
+# Where the plan was last read from: "github", "laptop" or
+# "laptop (GitHub unavailable: ...)". Shown in the app.
+LAST_SOURCE = "laptop"
+
+
+def owner_ok() -> bool:
+    """The laptop (which has the plan file) is always the owner. The online
+    app must be unlocked with RR_OWNER_PASSCODE first, so other people who
+    use the app with their own Trading 212 key never see your plan."""
+    if os.path.exists(PLAN_PATH):
+        return True
+    try:
+        import streamlit as st
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        if get_script_run_ctx() is None:
+            return True          # the GitHub job, scripts, tests
+        return bool(st.session_state.get("rr_owner"))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def plan_is_local() -> bool:
-    return os.path.exists(PLAN_PATH)
+    """True when YOUR plan is available here (laptop file, or the GitHub
+    copy on an unlocked online app)."""
+    return os.path.exists(PLAN_PATH) or (remote_store.enabled() and owner_ok())
 
 
-def load_raw() -> dict:
+def _read_local() -> dict:
     with open(PLAN_PATH, encoding="utf-8") as f:
         return json.load(f)
 
 
-def save_raw(plan: dict) -> None:
+def _write_local(plan: dict) -> None:
     tmp = PLAN_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(plan, f, indent=2, ensure_ascii=False)
         f.write("\n")
     os.replace(tmp, PLAN_PATH)
+
+
+def load_raw() -> dict:
+    """Your plan. The GitHub copy is the master when configured; the laptop
+    file is kept as a backup copy and used if GitHub can't be reached."""
+    global LAST_SOURCE
+    if remote_store.enabled() and owner_ok():
+        try:
+            plan = remote_store.read_plan()
+            if plan is None and os.path.exists(PLAN_PATH):
+                # first run: move the laptop plan to GitHub
+                plan = remote_store.write_plan(_read_local(), None)
+            if plan is not None:
+                if os.path.exists(PLAN_PATH):
+                    _write_local(plan)
+                LAST_SOURCE = "github"
+                return plan
+        except remote_store.StoreError as e:
+            LAST_SOURCE = f"laptop (GitHub unavailable: {e})"
+    else:
+        LAST_SOURCE = "laptop"
+    return _read_local() if os.path.exists(PLAN_PATH) else {}
+
+
+def save_raw(plan: dict) -> dict:
+    """Save to the GitHub master (refusing if it changed elsewhere since this
+    copy was loaded) and to the laptop backup. Raises ConflictError."""
+    if remote_store.enabled() and owner_ok():
+        saved = remote_store.write_plan(plan, plan.get("_rev"))
+        if os.path.exists(PLAN_PATH):
+            _write_local(saved)
+        return saved
+    _write_local(plan)
+    return plan
 
 
 def _entry(plan: dict, prop: dict) -> dict:
@@ -90,15 +149,27 @@ def apply_decision(plan: dict, prop: dict, action: str,
 
 
 def append_log(record: dict) -> None:
-    with open(DECISIONS_LOG, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+    """Decision journal: GitHub master + laptop backup."""
+    if os.path.exists(PLAN_PATH):
+        with open(DECISIONS_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+    if remote_store.enabled() and owner_ok():
+        try:
+            remote_store.append_log(record)
+        except remote_store.StoreError:
+            pass  # the laptop copy still has it
 
 
 def read_log(limit: int = 50) -> list[dict]:
-    if not os.path.exists(DECISIONS_LOG):
-        return []
-    with open(DECISIONS_LOG, encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f if line.strip()]
+    rows = []
+    if remote_store.enabled() and owner_ok():
+        try:
+            rows = remote_store.read_log()
+        except remote_store.StoreError:
+            rows = []
+    if not rows and os.path.exists(DECISIONS_LOG):
+        with open(DECISIONS_LOG, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f if line.strip()]
     return rows[-limit:][::-1]
 
 
@@ -121,8 +192,11 @@ def _headers(token: str) -> dict:
 
 
 def sync_plan_secret(plan: dict) -> tuple[bool, str]:
-    """Encrypt the plan with the repo's public key and store it as the
-    TRADING_PLAN_JSON secret. Returns (ok, message)."""
+    """Legacy path: encrypt the plan into the TRADING_PLAN_JSON secret.
+    Not needed once the GitHub plan store (remote_store) is set up, because
+    then the plan is saved straight to GitHub. Returns (ok, message)."""
+    if remote_store.enabled():
+        return True, "saved to GitHub"
     token, repo = github_config()
     if not token:
         return False, "No RICHIE_GITHUB_TOKEN in .env"
@@ -287,7 +361,14 @@ def remove_entry(plan: dict, symbol: str, kind: str) -> dict:
 
 
 def save_and_sync(plan: dict) -> str:
-    save_raw(plan)
+    try:
+        save_raw(plan)
+    except remote_store.ConflictError as e:
+        return f"⚠️ not saved: {e}"
+    except remote_store.StoreError as e:
+        return f"⚠️ not saved to GitHub: {e}"
+    if remote_store.enabled():
+        return "saved to GitHub"
     if github_ready():
         ok, msg = sync_plan_secret(plan)
         return msg

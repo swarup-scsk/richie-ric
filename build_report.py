@@ -18,6 +18,7 @@ import os
 import sys
 from zoneinfo import ZoneInfo
 
+import holdings
 import portfolio_facts
 import report_data
 import report_ideas
@@ -35,11 +36,8 @@ def load_plan() -> dict:
                     plan = json.load(f)
             except (json.JSONDecodeError, OSError):
                 return {}
-            try:
-                import plan_rules
-                return plan_rules.resolve(plan)
-            except Exception:
-                return plan
+            import plan_rules
+            return plan_rules.resolve(plan)
     return {}
 
 
@@ -87,12 +85,33 @@ def _isnan(x):
     return x != x
 
 
-def build_report_model(df_pos, total, free, plan, focus) -> dict:
+def _ideas_cached(held: set) -> list:
+    """The idea screens scan ~1,300 companies; run them once a day and reuse
+    the result for the lunchtime report (cache restored by the workflow)."""
+    day = dt.datetime.now(LONDON).date().isoformat()
+    cdir = os.path.join(HERE, ".cache")
+    path = os.path.join(cdir, f"ideas-{day}.json")
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                ideas = json.load(f)
+            print("Ideas: reused today's screen")
+            return [i for i in ideas if i.get("symbol") not in held]
+        except (OSError, json.JSONDecodeError):
+            pass
+    ideas = report_ideas.build_ideas(held=set(), top_n=30)
+    os.makedirs(cdir, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(ideas, f, default=str)
+    return [i for i in ideas if i.get("symbol") not in held][:20]
+
+
+def build_report_model(df_pos, total, free, plan, focus, quote=None) -> dict:
+    quote = quote or report_data.quote
     facts = portfolio_facts.build_facts(df_pos, plan, total, free,
-                                        report_data.quote, report_data.profile)
+                                        quote, report_data.profile)
     snap = _snapshot(df_pos, total, free)
-    cons = portfolio_facts.build_considerations(df_pos, plan, facts,
-                                                report_data.quote)
+    cons = portfolio_facts.build_considerations(df_pos, plan, facts, quote)
 
     # screened idea candidates (slow: screens the full universe). Non-fatal:
     # if market data is unavailable the report still goes out without them.
@@ -101,7 +120,7 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
         held = {r["Yahoo"] for _, r in df_pos.iterrows()
                 if r["Yahoo"] and r["Yahoo"] != "unmapped"}
     try:
-        ideas = report_ideas.build_ideas(held=held, top_n=20)
+        ideas = _ideas_cached(held)
     except Exception as e:  # noqa: BLE001
         print(f"WARN: idea screens unavailable: {type(e).__name__}: {e}")
         ideas = []
@@ -154,6 +173,18 @@ def build_report_model(df_pos, total, free, plan, focus) -> dict:
 
 
 def _load_raw_plan() -> dict:
+    """The one plan: the encrypted GitHub variable RR_PLAN (passed in as
+    RR_PLAN_ENC by the workflow), else the file written from the old secret."""
+    enc = os.getenv("RR_PLAN_ENC")
+    if enc and os.getenv("RR_PLAN_KEY"):
+        try:
+            import remote_store
+            plan = remote_store.decrypt(enc)
+            print(f"Plan: GitHub copy, version {plan.get('_rev')}")
+            return plan
+        except Exception as e:  # noqa: BLE001
+            print(f"WARN: could not read RR_PLAN ({type(e).__name__}); "
+                  "falling back to TRADING_PLAN_JSON")
     for name in ("trading_plan.json", "trading_plan.example.json"):
         path = os.path.join(HERE, name)
         if os.path.exists(path):
@@ -170,14 +201,14 @@ def _write_json(out_dir, name, doc):
         json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
 
 
-def _run_proposer(df_pos, total, raw_aug, out_dir) -> dict:
+def _run_proposer(df_pos, total, raw_aug, out_dir, live_quote) -> dict:
     """Draft plan-change proposals. Saved to out/proposals.json. Non-fatal."""
     try:
         import plan_store
         import proposer
         previous = plan_store.fetch_latest_proposals(
             os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY"))
-        doc = proposer.generate(df_pos, total, raw_aug, report_data.quote,
+        doc = proposer.generate(df_pos, total, raw_aug, live_quote,
                                 previous=previous)
         _write_json(out_dir, "proposals.json", doc)
         print(f"Proposals: {len(doc['items'])} pending, "
@@ -229,7 +260,8 @@ def run_alerts(out_dir) -> int:
     owned, names, _ = _portfolio_context(df_pos, total)
     plan, _flags = pipeline.reconcile(_load_raw_plan(), owned)
     resolved = pipeline.resolve(plan)
-    crossed = pipeline.crossed_levels(resolved, report_data.quote, names)
+    live = holdings.make_live_quote(df_pos, report_data.quote)
+    crossed = pipeline.crossed_levels(resolved, live, names)
 
     today = dt.datetime.now(LONDON).date().isoformat()
     state = plan_store.fetch_latest_artifact_json(
@@ -248,9 +280,33 @@ def run_alerts(out_dir) -> int:
     return 0
 
 
+def _set_level_fallback():
+    """Last levels the daily run calculated: used if Yahoo history fails now."""
+    try:
+        import plan_rules
+        import plan_store
+        plan_rules.set_fallback(plan_store.fetch_latest_artifact_json(
+            "proposals", "run_summary.json",
+            os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")))
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: no level fallback: {type(e).__name__}")
+
+
+def _unchecked(resolved: dict) -> list[str]:
+    out = []
+    for sym, e in (resolved.get("holdings") or {}).items():
+        if e.get("_unresolved"):
+            out.append(f"{sym}: {', '.join(e['_unresolved'])}")
+    for w in resolved.get("watchlist") or []:
+        if w.get("_unresolved"):
+            out.append(f"{w.get('symbol')}: {', '.join(w['_unresolved'])}")
+    return out
+
+
 def main():
     out_dir = os.path.join(HERE, "out")
     os.makedirs(out_dir, exist_ok=True)
+    _set_level_fallback()
     if os.getenv("REPORT_MODE") == "alerts":
         return run_alerts(out_dir)
 
@@ -292,11 +348,19 @@ def main():
 
     # 4-5. recalculate rules, check plan + limits (inside the model builder)
     plan = pipeline.resolve(plan_view)
-    model = build_report_model(df_pos, total, free, plan, focus)
-    crossed = pipeline.crossed_levels(plan, report_data.quote, names)
+    live = holdings.make_live_quote(df_pos, report_data.quote)
+    model = build_report_model(df_pos, total, free, plan, focus, quote=live)
+    crossed = pipeline.crossed_levels(plan, live, names)
+
+    # 5b. exposure including what your index funds hold
+    try:
+        lookthrough = pipeline.fund_lookthrough(df_pos, total)
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: fund look-through unavailable: {type(e).__name__}")
+        lookthrough = {}
 
     # 6. AI proposals
-    doc = _run_proposer(df_pos, total, raw_aug, out_dir)
+    doc = _run_proposer(df_pos, total, raw_aug, out_dir, live)
     model["proposals"] = doc.get("items", [])
 
     # 7. PDF
@@ -331,6 +395,11 @@ def main():
         "new_events": new_events,
         "plan_flags": flags,
         "crossed": crossed,
+        "date": started.date().isoformat(),
+        "levels": __import__("plan_rules").levels_snapshot(plan),
+        "unchecked": _unchecked(plan),
+        "price_mismatches": holdings.mismatches(df_pos),
+        "lookthrough": lookthrough,
         "findings": [f["headline"] for f in model.get("findings", [])
                      if f["severity"] in ("high", "medium")],
         "proposals_pending": len(model["proposals"]),

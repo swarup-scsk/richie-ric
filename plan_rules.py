@@ -131,33 +131,61 @@ def resolve_level(rule, symbol: str, history=_history):
     return None, f"Unknown rule type '{kind}'"
 
 
+# Last levels calculated by the daily run, used when price history is not
+# available here (e.g. the work network blocks Yahoo). Set by the app and the
+# job from run_summary.json: {"date": "2026-11-13", "levels": {sym: {field: v}}}
+FALLBACK: dict = {}
+
+
+def set_fallback(doc: dict | None) -> None:
+    FALLBACK.clear()
+    if doc and doc.get("levels"):
+        FALLBACK["levels"] = doc["levels"]
+        FALLBACK["date"] = doc.get("date") or (doc.get("run_at") or "")[:10]
+
+
 def _resolve_entry(entry: dict, symbol: str, history) -> dict:
+    """Never raises and never leaves a rule object in a level field: a level
+    is a number, or it is absent and listed in _unresolved."""
     out = dict(entry)
-    basis, rules = {}, {}
+    basis, rules, unresolved = {}, {}, []
     for field in LEVEL_FIELDS:
         if field not in entry:
             continue
         raw = entry[field]
         if isinstance(raw, dict):
             rules[field] = raw
-        val, why = resolve_level(raw, symbol, history)
+        try:
+            val, why = resolve_level(raw, symbol, history)
+        except Exception as e:  # noqa: BLE001
+            val, why = None, f"Could not calculate ({type(e).__name__})"
+        if val is None and isinstance(raw, dict):
+            fb = ((FALLBACK.get("levels") or {}).get(symbol) or {}).get(field)
+            if isinstance(fb, (int, float)):
+                val = fb
+                why = (f"Last known level from the {FALLBACK.get('date', 'last')} "
+                       "daily run (no price history here today)")
         if val is None:
             out.pop(field, None)
+            unresolved.append(field)
         else:
-            out[field] = round(val, 4)
+            out[field] = round(float(val), 4)
         if why:
             basis[field] = why
     if basis:
         out["_basis"] = basis
     if rules:
         out["_rules"] = rules
+    if unresolved:
+        out["_unresolved"] = unresolved
     return out
 
 
-def resolve(plan: dict, history=_history) -> dict:
-    """Copy of the plan with every rule turned into today's level."""
+def resolve(plan: dict, history=None) -> dict:
+    """Copy of the plan with every rule turned into today's level. Never raises."""
     if not plan:
-        return plan
+        return plan or {}
+    history = history or _history
     out = copy.deepcopy(plan)
     out["holdings"] = {
         sym: _resolve_entry(rule or {}, sym, history)
@@ -167,6 +195,18 @@ def resolve(plan: dict, history=_history) -> dict:
         _resolve_entry(w, w.get("symbol"), history) if w.get("symbol") else w
         for w in (plan.get("watchlist") or [])
     ]
+    return out
+
+
+def levels_snapshot(resolved: dict) -> dict:
+    """{sym: {field: value}} for rule-based levels, for run_summary.json."""
+    out = {}
+    entries = list((resolved.get("holdings") or {}).items()) + [
+        (w.get("symbol"), w) for w in resolved.get("watchlist") or [] if w.get("symbol")]
+    for sym, e in entries:
+        for field in (e.get("_rules") or {}):
+            if isinstance(e.get(field), (int, float)):
+                out.setdefault(sym, {})[field] = e[field]
     return out
 
 
