@@ -11,7 +11,8 @@ def _model(**kw):
          "holdings": [{"Name": "Rolls-Royce", "Symbol": "RR.L", "Weight %": 9,
                        "Gain/Loss %": 12.0, "Off 52w high %": -6.0}],
          "considerations": {"sell": [], "buy": []}, "findings": [],
-         "ideas": [], "proposals": [], "crossed": [], "events": []}
+         "ideas": [{"symbol": "RR.L", "name": "Rolls-Royce", "upside": 10,
+                    "tags": []}], "proposals": [], "crossed": [], "events": []}
     m.update(kw)
     return m
 
@@ -48,3 +49,8 @@ def test_upcoming_window():
                        {"date": "2027-01-30", "event": "Too far"}])
     out = rre.render(m, today=dt.date(2026, 11, 13))
     assert "Walmart results" in out and "Too far" not in out
+
+
+def test_holdings_list_not_in_email():
+    out = rre.render(_model())
+    assert "Every holding" not in out and "Ideas to research" in out

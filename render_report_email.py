@@ -194,25 +194,6 @@ def _stands_out(findings: list) -> str:
     return _section("What stands out", _rows(rows)) if rows else ""
 
 
-def _holdings(hold: list) -> str:
-    if not hold:
-        return ""
-    head = (f'<tr><td style="font-size:12px;color:{MUTED};padding:4px 6px">'
-            f'Company · weight</td><td style="font-size:12px;color:{MUTED};'
-            f'padding:4px 6px;text-align:right">P/L · off high</td></tr>')
-    rows = [head]
-    for i, h in enumerate(hold):
-        gl, off = h.get("Gain/Loss %"), h.get("Off 52w high %")
-        rows.append(_row(
-            stock_link(h.get("Symbol"), str(h["Name"])[:34])
-            + f' <span style="color:{MUTED};font-size:12px">'
-              f'{_pct(h.get("Weight %"), False)}</span>',
-            f'<span style="color:{_tone(gl)};font-weight:600">{_pct(gl)}</span>'
-            f'<div style="font-size:12px;color:{MUTED}">{_pct(off)}</div>',
-            shade=i % 2 == 1))
-    return _section("Every holding", _rows(rows))
-
-
 def _ideas(ideas: list, top: int = 5) -> str:
     if not ideas:
         return ""
@@ -270,7 +251,6 @@ def render(model: dict, today: dt.date | None = None) -> str:
         _upcoming(model, today),
         _watching(model.get("considerations") or {}),
         _stands_out(model.get("findings") or []),
-        _holdings(model.get("holdings") or []),
         _ideas(model.get("ideas") or []),
         _footer(model),
     ])
