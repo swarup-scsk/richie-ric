@@ -145,6 +145,7 @@ def build_report_model(df_pos, total, free, plan, focus, quote=None) -> dict:
         for _, r in h.iterrows():
             holdings.append({
                 "Name": r["Name"],
+                "Symbol": r.get("Symbol"),
                 "Weight %": _num(r["Weight %"]),
                 "Worth now": _num(r["Worth now"]),
                 "Gain/Loss %": _num(r["Gain/Loss %"]),
@@ -246,50 +247,46 @@ def _resolve_focus():
     return focus, True
 
 
-def run_alerts(out_dir) -> int:
-    """Hourly light run: email only levels crossed since the last alert today."""
-    import pipeline
-    import plan_store
-    import send_report
-
-    try:
-        df_pos, total, free, _ = report_data.load_portfolio()
-    except Exception as e:  # noqa: BLE001
-        print(f"ERROR loading portfolio: {type(e).__name__}: {e}")
-        return 1
-    owned, names, _ = _portfolio_context(df_pos, total)
-    plan, _flags = pipeline.reconcile(_load_raw_plan(), owned)
-    resolved = pipeline.resolve(plan)
-    live = holdings.make_live_quote(df_pos, report_data.quote)
-    crossed = pipeline.crossed_levels(resolved, live, names)
-
-    today = dt.datetime.now(LONDON).date().isoformat()
-    state = plan_store.fetch_latest_artifact_json(
-        "alerts-state", "alerts_state.json",
-        os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")) or {}
-    sent = set(state.get("sent", [])) if state.get("date") == today else set()
-    fresh = [a for a in crossed if a["key"] not in sent]
-    print(f"Alert check: {len(crossed)} crossed, {len(fresh)} new")
-    _write_json(out_dir, "alerts_state.json",
-                {"date": today, "sent": sorted(sent | {a["key"] for a in crossed})})
-    if fresh and os.getenv("REPORT_SKIP_EMAIL") != "1":
-        names_txt = ", ".join(a["name"] for a in fresh[:3])
-        send_report.send(None, f"Plan alert: {names_txt}",
-                         body=pipeline.alert_email_body(fresh))
-        print("Alert email sent.")
-    return 0
+# Full-run slot in UTC. Keep in step with the cron line in
+# .github/workflows/portfolio-report.yml (47 5), minus 2 minutes.
+FULL_SLOTS_UTC = (dt.time(5, 45),)
 
 
-def _set_level_fallback():
-    """Last levels the daily run calculated: used if Yahoo history fails now."""
+def _set_level_fallback() -> dict | None:
+    """Last levels the daily run calculated: used if Yahoo history fails now.
+    Returns the last full run's summary (or None) for the catch-up check."""
     try:
         import plan_rules
         import plan_store
-        plan_rules.set_fallback(plan_store.fetch_latest_artifact_json(
+        last = plan_store.fetch_latest_artifact_json(
             "proposals", "run_summary.json",
-            os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")))
+            os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY"))
+        plan_rules.set_fallback(last)
+        return last
     except Exception as e:  # noqa: BLE001
         print(f"WARN: no level fallback: {type(e).__name__}")
+        return None
+
+
+def full_run_missed(last: dict | None, now_utc: dt.datetime) -> bool:
+    """True when today's full-run slot passed with no full run.
+    GitHub sometimes drops scheduled runs; the backup checks then catch up.
+    Only a run that never started counts as missed: a run that started and
+    failed is not retried, so a persistent fault cannot email every hour."""
+    if now_utc.weekday() >= 5:
+        return False
+    slots = [dt.datetime.combine(now_utc.date(), t, tzinfo=dt.timezone.utc)
+             for t in FULL_SLOTS_UTC]
+    due = [s for s in slots if s <= now_utc]
+    if not due:
+        return False
+    if not last or not last.get("run_at"):
+        return True
+    try:
+        ran = dt.datetime.fromisoformat(last["run_at"]).astimezone(dt.timezone.utc)
+    except (TypeError, ValueError):
+        return True
+    return ran < due[-1]
 
 
 def _unchecked(resolved: dict) -> list[str]:
@@ -306,15 +303,19 @@ def _unchecked(resolved: dict) -> list[str]:
 def main():
     out_dir = os.path.join(HERE, "out")
     os.makedirs(out_dir, exist_ok=True)
-    _set_level_fallback()
-    if os.getenv("REPORT_MODE") == "alerts":
-        return run_alerts(out_dir)
+    last = _set_level_fallback()
+    if os.getenv("REPORT_MODE") == "catchup":
+        if not full_run_missed(last, dt.datetime.now(dt.timezone.utc)):
+            print("Today's report already ran. Nothing to do.")
+            return 0
+        print("No report yet today; running it now.")
 
     focus, run = _resolve_focus()
     if not run:
         return 0
 
     import pipeline
+    import render_report_email
     import render_report_pdf
     import send_report
 
@@ -362,6 +363,9 @@ def main():
     # 6. AI proposals
     doc = _run_proposer(df_pos, total, raw_aug, out_dir, live)
     model["proposals"] = doc.get("items", [])
+    model.update({"crossed": crossed, "events": plan.get("events") or [],
+                  "unchecked": _unchecked(plan),
+                  "price_mismatches": holdings.mismatches(df_pos)})
 
     # 7. PDF
     stamp = started.strftime("%Y-%m-%d-%H%M")
@@ -372,13 +376,11 @@ def main():
     # 8. email
     if os.getenv("REPORT_SKIP_EMAIL") != "1":
         try:
-            subject = f"Portfolio report - {focus} - {started:%d %b %Y}"
-            n = len(model["proposals"])
+            verdict, _ = render_report_email.verdict(model)
+            subject = f"Portfolio report {started:%a %d %b}: {verdict}"
             send_report.send(pdf_path, subject,
-                             body=f"Your {focus} portfolio report is attached."
-                                  + (f"\n\n{n} plan proposal{'s' if n != 1 else ''} "
-                                     "waiting on the app's My Plan tab." if n else "")
-                                  + "\n\nInformation, not financial advice.")
+                             body=render_report_email.plain_text(model),
+                             html=render_report_email.render(model))
             summary["email_sent"] = True
             print("Email sent.")
         except Exception as e:  # noqa: BLE001

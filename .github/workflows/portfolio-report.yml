@@ -1,9 +1,8 @@
 name: Portfolio report
 
-# Emails a PDF portfolio report twice each weekday: a morning run (~07:00
-# London) and an afternoon run (~13:00 London). GitHub cron is UTC. 06:00 UTC
-# is 06:00 London in winter / 07:00 in summer, and 12:00 UTC is 12:00 / 13:00,
-# so both runs land before the UK and US opens in either season. The report
+# Emails the portfolio report once each weekday morning (05:47 UTC: 05:47
+# London in winter / 06:47 in summer), before the UK open in either season.
+# Two backup checks re-run it only if GitHub dropped the morning run. The report
 # always sends when the cron fires; build_report.py no longer gates on the
 # exact hour, because GitHub can delay a scheduled run by hours (a delayed run
 # used to skip and send nothing). Timing is therefore approximate - GitHub's
@@ -11,18 +10,13 @@ name: Portfolio report
 
 on:
   schedule:
-    - cron: "0 6 * * 1-5"   # morning: 06:00 UTC (07:00 London in summer)
-    - cron: "0 12 * * 1-5"  # afternoon: 12:00 UTC (13:00 London in summer)
-    # hourly alert check during UK + US market hours (light run, emails only
-    # when a level in your plan is newly crossed)
-    - cron: "30 8-20 * * 1-5"
+    # Off the hour on purpose: GitHub drops scheduled runs most often at :00.
+    - cron: "47 5 * * 1-5"   # morning: 05:47 UTC (06:47 London in summer)
+    # backup checks: send nothing unless the morning run above never started,
+    # in which case they run the full report (see full_run_missed).
+    - cron: "17 6,7 * * 1-5"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "full = PDF + proposals + email; alerts = hourly level check"
-        type: choice
-        options: [full, alerts]
-        default: full
       force:
         description: "Run now regardless of the time gate"
         type: boolean
@@ -38,7 +32,7 @@ permissions:
   contents: read
   actions: read
 
-# never let two runs overlap (an hourly check landing on a full run)
+# never let two runs overlap (a backup check landing on a late morning run)
 concurrency:
   group: portfolio-report
   cancel-in-progress: false
@@ -47,7 +41,9 @@ jobs:
   report:
     runs-on: ubuntu-latest
     env:
-      MODE: ${{ (github.event.schedule == '30 8-20 * * 1-5' || inputs.mode == 'alerts') && 'alerts' || 'full' }}
+      # scheduled runs send only if today's report has not gone yet, so a late
+      # morning run and a backup check can never both email; manual runs always send
+      MODE: ${{ github.event_name == 'schedule' && 'catchup' || 'full' }}
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
@@ -64,7 +60,6 @@ jobs:
         run: echo "d=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Reuse today's idea screen
-        if: env.MODE == 'full'
         uses: actions/cache@v4
         with:
           path: .cache
@@ -92,6 +87,8 @@ jobs:
           # the one encrypted plan (repo variable) and its key
           RR_PLAN_ENC: ${{ vars.RR_PLAN }}
           RR_PLAN_KEY: ${{ secrets.RR_PLAN_KEY }}
+          # link target for the email's buttons (repo variable, optional)
+          APP_URL: ${{ vars.APP_URL }}
           GMAIL_USER: swarupkkar@gmail.com
           REPORT_TO: swarup001@gmail.com
           REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
@@ -99,7 +96,7 @@ jobs:
         run: python build_report.py
 
       - name: Publish proposals and run summary for the app
-        if: always() && env.MODE == 'full'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: proposals
@@ -107,15 +104,6 @@ jobs:
             out/proposals.json
             out/run_summary.json
           retention-days: 8
-          if-no-files-found: ignore
-
-      - name: Remember which alerts were already emailed today
-        if: always() && env.MODE == 'alerts'
-        uses: actions/upload-artifact@v4
-        with:
-          name: alerts-state
-          path: out/alerts_state.json
-          retention-days: 3
           if-no-files-found: ignore
 
       - name: Keep PDF as a private artifact

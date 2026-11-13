@@ -1,12 +1,12 @@
-"""Backend steps shared by the daily run and the hourly alert check.
+"""Backend steps for the daily run.
 
 build_report.py is the single entry point (GitHub Actions). It runs:
 
-  full  (07:00 / 13:00 UK):  read portfolio -> reconcile plan -> results
+  full  (05:47 UTC, once a weekday):  read portfolio -> reconcile plan -> results
          dates -> recalculate rules -> checks -> AI proposals -> PDF ->
          email -> publish run_summary.json + proposals.json for the app
-  alerts (hourly, market hours): read portfolio -> reconcile -> recalculate
-         rules -> checks -> email ONLY newly crossed levels
+  catchup (06:17 / 07:17 UTC backup): runs "full" only if the morning run
+         was dropped by GitHub's scheduler; otherwise exits without email
 
 The job never edits your plan. Results dates it finds are published for
 the app, which adds them on open (facts, no approval needed). Everything
@@ -145,17 +145,6 @@ def crossed_levels(plan_resolved: dict, quote, names: dict) -> list[dict]:
                         "name": w.get("name") or sym, "label": label,
                         "price": px, "level": lvl, "basis": ""})
     return out
-
-
-def alert_email_body(alerts: list[dict]) -> str:
-    lines = ["A level in your plan was crossed:", ""]
-    for a in alerts:
-        lvl = f"{a['level']:,.2f}" if isinstance(a.get("level"), (int, float)) else "-"
-        px = f"{a['price']:,.2f}" if isinstance(a.get("price"), (int, float)) else "-"
-        lines.append(f"- {a['name']}: {a['label']} (price {px}, your level {lvl})")
-    lines += ["", "Open My Plan in the app to review. Every trade is your own "
-              "decision in Trading 212.", "", "Information, not financial advice."]
-    return "\n".join(lines)
 
 
 def resolve(plan: dict) -> dict:

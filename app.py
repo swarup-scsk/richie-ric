@@ -204,6 +204,12 @@ if "symbol" in st.query_params:
     st.session_state["page"] = PAGE_RESEARCH
     st.query_params.clear()
 
+# Deep-link from the report email: ?page=plan opens My Plan (proposals).
+if st.query_params.get("page") == "plan":
+    st.session_state["page"] = PAGE_PLAN
+    st.session_state["v11"] = True
+    st.query_params.clear()
+
 if "page" not in st.session_state:
     st.session_state["page"] = PAGE_WELCOME
 
