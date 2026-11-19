@@ -253,6 +253,30 @@ def _resolve_focus():
 FULL_SLOTS_UTC = (dt.time(5, 45),)
 
 
+REPORT_VERSION = (os.getenv("REPORT_VERSION") or "1.1").strip()
+
+
+def _run_actions(df_pos, total, free, plan, raw, live):
+    """v1.2 action list. Non-fatal: the report still goes out without it."""
+    try:
+        import actions
+        import plan_rules
+        import t212_client
+        key, secret, env = report_data._credentials()
+        orders = t212_client.get_pending_orders(key, secret, env)
+        print("Pending orders: " + ("not readable with this key" if orders is None
+                                    else f"{len(orders)} read"))
+        res = actions.build(df_pos, total, free, plan, raw, live, orders,
+                            history=plan_rules._history)
+        c = res["metrics"]["counts"]
+        print(f"Actions: {c['protect']} protect, {c['check']} check, "
+              f"{c['ready']} ready")
+        return res
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: actions unavailable: {type(e).__name__}: {e}")
+        return None
+
+
 def _set_level_fallback() -> dict | None:
     """Last levels the daily run calculated: used if Yahoo history fails now.
     Returns the last full run's summary (or None) for the catch-up check."""
@@ -370,6 +394,9 @@ def main():
                   "unchecked": _unchecked(plan),
                   "price_mismatches": holdings.mismatches(df_pos)})
 
+    # 6b. v1.2 actions: protect, check, sized tickets (also feeds the app)
+    v12 = _run_actions(df_pos, total, free, plan, raw_aug, live)
+
     # 7. PDF
     stamp = started.strftime("%Y-%m-%d-%H%M")
     pdf_path = os.path.join(out_dir, f"portfolio-report-{stamp}.pdf")
@@ -379,11 +406,16 @@ def main():
     # 8. email
     if os.getenv("REPORT_SKIP_EMAIL") != "1":
         try:
-            verdict, _ = render_report_email.verdict(model)
+            if REPORT_VERSION == "1.2" and v12:
+                verdict, _ = render_report_email.verdict_v12(v12)
+                body = render_report_email.plain_text_v12(model, v12)
+                html = render_report_email.render_v12(model, v12)
+            else:
+                verdict, _ = render_report_email.verdict(model)
+                body = render_report_email.plain_text(model)
+                html = render_report_email.render(model)
             subject = f"Portfolio report {started:%a %d %b}: {verdict}"
-            send_report.send(pdf_path, subject,
-                             body=render_report_email.plain_text(model),
-                             html=render_report_email.render(model))
+            send_report.send(pdf_path, subject, body=body, html=html)
             summary["email_sent"] = True
             print("Email sent.")
         except Exception as e:  # noqa: BLE001
@@ -409,6 +441,11 @@ def main():
                      if f["severity"] in ("high", "medium")],
         "proposals_pending": len(model["proposals"]),
         "proposals_skipped": doc.get("skipped"),
+        "email_version": REPORT_VERSION,
+        "v12": ({"metrics": v12["metrics"], "health": v12["health"],
+                 "actions": [{k: a.get(k) for k in ("key", "group", "name",
+                                                    "title", "blocked")}
+                             for a in v12["actions"]]} if v12 else None),
     })
     _write_json(out_dir, "run_summary.json", summary)
     return 0 if summary.get("email_sent") or os.getenv("REPORT_SKIP_EMAIL") == "1" else 1

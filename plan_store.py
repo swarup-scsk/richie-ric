@@ -377,3 +377,48 @@ def save_and_sync(plan: dict) -> str:
         ok, msg = sync_plan_secret(plan)
         return msg
     return "saved on this laptop only"
+
+
+# ---------------------------------------------------------------- v1.2 actions
+
+ACTIONS_VAR = "RR_ACTIONS"
+ACTIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "actions.json")
+
+
+def load_action_state() -> dict:
+    """{"hidden": {key: until_date}, "log": [...]} from GitHub, else laptop."""
+    doc = None
+    if remote_store.enabled() and owner_ok():
+        try:
+            doc = remote_store.read_doc(ACTIONS_VAR)
+        except remote_store.StoreError:
+            doc = None
+    if doc is None and os.path.exists(ACTIONS_FILE):
+        with open(ACTIONS_FILE, encoding="utf-8") as f:
+            doc = json.load(f)
+    return doc or {"hidden": {}, "log": []}
+
+
+def record_action(key: str, status: str, until: str, reason: str = "",
+                  name: str = "") -> None:
+    """Mark an action done or snoozed until a date; keeps a short log that the
+    Journal reads (snoozes of protect items carry a reason)."""
+    doc = load_action_state()
+    today = dt.date.today().isoformat()
+    doc["hidden"] = {k: v for k, v in (doc.get("hidden") or {}).items()
+                     if v >= today}
+    doc["hidden"][key] = until
+    doc.setdefault("log", []).append({
+        "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "key": key, "name": name, "status": status, "until": until,
+        "reason": reason})
+    doc["log"] = doc["log"][-200:]
+    if os.path.exists(PLAN_PATH) or not remote_store.enabled():
+        with open(ACTIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+    if remote_store.enabled() and owner_ok():
+        try:
+            remote_store.write_doc(ACTIONS_VAR, doc)
+        except remote_store.StoreError:
+            pass

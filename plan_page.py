@@ -263,6 +263,15 @@ def render(df_pos, total, quote):
             raw = new
     if local:
         st.caption(_last_run_line(summary))
+        rev = (raw.get("reviewed") or "")[:10]
+        c1, c2 = st.columns([4, 1])
+        c1.caption(f"Plan last reviewed: {rev or 'never'} (v1.2 plan health "
+                   "asks for a review every 30 days)")
+        if c2.button("Mark reviewed", key="plan_reviewed"):
+            new = dict(raw)
+            new["reviewed"] = dt.date.today().isoformat()
+            st.toast(plan_store.save_and_sync(new))
+            st.rerun()
 
     if local:
         src = plan_store.LAST_SOURCE

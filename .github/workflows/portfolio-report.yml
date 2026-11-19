@@ -31,6 +31,7 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: write   # a failed run opens an issue, which GitHub sends to your phone
 
 # never let two runs overlap (a backup check landing on a late morning run)
 concurrency:
@@ -89,6 +90,8 @@ jobs:
           RR_PLAN_KEY: ${{ secrets.RR_PLAN_KEY }}
           # link target for the email's buttons (repo variable, optional)
           APP_URL: ${{ vars.APP_URL }}
+          # which email layout to send: 1.1 (default) or 1.2 (repo variable)
+          REPORT_VERSION: ${{ vars.REPORT_VERSION || '1.1' }}
           GMAIL_USER: swarupkkar@gmail.com
           REPORT_TO: swarup001@gmail.com
           REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
@@ -114,3 +117,13 @@ jobs:
           path: out/*.pdf
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Alert on failure (opens a GitHub issue)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Portfolio report failed $(date -u +%Y-%m-%d)" \
+            --body "The daily run failed (email not sent or the job errored). Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            || echo "Could not open an issue"

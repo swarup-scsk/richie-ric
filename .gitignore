@@ -27,3 +27,8 @@ trading_plan.json.tmp
 
 # Daily idea-screen cache
 .cache/
+
+# v1.2 local state
+actions.json
+history.json
+journal.json

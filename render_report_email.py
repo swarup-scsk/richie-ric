@@ -287,3 +287,146 @@ def plain_text(model: dict) -> str:
     lines += ["", "The full report is attached as a PDF.",
               "Information, not financial advice."]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ v1.2
+
+_GROUP_STYLE = {"protect": ("PROTECT", RED), "check": ("CHECK", AMBER),
+                "ready": ("READY", "#1d4ed8")}
+
+
+def _ticket_html(t: dict, name: str) -> str:
+    import actions
+    txt = _e(actions.ticket_text(t, name)).replace("\n", "<br>")
+    return (f'<div style="font-family:Menlo,Consolas,monospace;font-size:13px;'
+            f'background:{BG};border:1px solid {LINE};border-radius:8px;'
+            f'padding:8px 10px;margin-top:6px;color:{INK}">{txt}</div>')
+
+
+def _action_rows(acts: list) -> str:
+    rows = []
+    for a in acts:
+        label, colour = _GROUP_STYLE[a["group"]]
+        body = _e(a["detail"])
+        if a.get("blocked"):
+            body += (f'<div style="color:{AMBER};margin-top:4px">Not now: '
+                     f'{_e(a["blocked"])}.</div>')
+        elif a.get("ticket"):
+            body += _ticket_html(a["ticket"], a["name"])
+        title = (stock_link(a.get("symbol"), a["name"]) if a.get("symbol")
+                 else _e(a["name"]))
+        rows.append(_row(f"<b>{_e(a['title'])}</b> · {title}",
+                         _chip(label, colour), body))
+    return _rows(rows)
+
+
+def _tiles_v12(model: dict, metrics: dict, cfg: dict) -> str:
+    snap = model.get("snapshot") or {}
+
+    def tile(label, value, sub="", colour=INK):
+        return (f'<td width="50%" style="padding:6px;vertical-align:top">'
+                f'<div style="background:{BG};border-radius:10px;padding:10px 12px">'
+                f'<div style="font-size:12px;color:{MUTED}">{_e(label)}</div>'
+                f'<div style="font-size:18px;font-weight:700;color:{colour}">{value}</div>'
+                f'<div style="font-size:12px;color:{MUTED}">{sub}</div></div></td>')
+    orisk, cov, band = (metrics.get("open_risk_pct"),
+                        metrics.get("stop_coverage_pct"), metrics.get("cash"))
+    dd = model.get("drawdown_pct")
+    return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+            + tile("Account value", _money(snap.get("account_value")),
+                   f"today {_money(snap.get('day_gbp'), True)}")
+            + tile("Drawdown from peak", f"{dd:+.1f}%" if isinstance(dd, (int, float))
+                   else "-", f"review at {cfg['drawdown_review_pct']:g}%")
+            + '</tr><tr>'
+            + tile("Open risk", f"{orisk:.1f}%" if orisk is not None else "-",
+                   f"cap {cfg['max_open_risk_pct']:g}%",
+                   RED if orisk and orisk >= cfg["max_open_risk_pct"] else INK)
+            + tile("Stop orders resting", f"{cov:.0f}%" if cov is not None
+                   else "unknown", "of single-stock value")
+            + '</tr><tr>'
+            + tile("Cash", f"{band['pct']:.0f}%" if band else "-",
+                   f"band {band['low']:g}-{band['high']:g}% · {band['status']}"
+                   if band else "")
+            + tile("Positions", str(metrics.get("positions", "-")),
+                   f"maximum {metrics.get('max_positions', '-')}")
+            + '</tr></table>')
+
+
+def verdict_v12(res: dict) -> tuple[str, str]:
+    c = res["metrics"]["counts"]
+    if c["protect"]:
+        return (f"{c['protect']} to protect"
+                + (f", {c['check']} to check" if c["check"] else ""), RED)
+    if c["check"] or c["ready"]:
+        parts = [f"{c['check']} to check" if c["check"] else "",
+                 f"{c['ready']} ready" if c["ready"] else ""]
+        return ", ".join(p for p in parts if p).capitalize(), AMBER
+    return "Nothing needs you today", GREEN
+
+
+def render_v12(model: dict, res: dict, today: dt.date | None = None) -> str:
+    """Protect first, then at most three tickets, coming up, snapshot."""
+    text, colour = verdict_v12(res)
+    acts, cfg = res["actions"], res["settings"]
+    by = {g: [a for a in acts if a["group"] == g] for g in ("protect", "check", "ready")}
+    secs = []
+    if by["protect"]:
+        btn = (f'<div style="padding:12px 0 0">'
+               + _button("Open Today in the app", f"{_app()}/?page=today&v=1.2", RED)
+               + "</div>") if _app() else ""
+        secs.append(_section("Protect", _action_rows(by["protect"]) + btn,
+                             "Do these first. Each has the order to place in "
+                             "Trading 212."))
+    if by["ready"]:
+        secs.append(_section("Ready tickets", _action_rows(by["ready"]),
+                             "Sized so a stop-out loses about "
+                             f"{cfg['risk_per_trade_pct']:g}% of the account. "
+                             "Place the stop the same day."))
+    if by["check"]:
+        secs.append(_section("Check", _action_rows(by["check"])))
+    secs.append(_upcoming(model, today))
+    secs.append(_section("Snapshot", _tiles_v12(model, res["metrics"], cfg)))
+    hl = res.get("health") or {}
+    if hl.get("issues"):
+        secs.append(_section(f"Plan health {hl['score']}%",
+                             _rows([_row(_e(i)) for i in hl["issues"][:6]])))
+    n_ideas = len(model.get("ideas") or [])
+    ideas = (f'<div style="font-size:13px;color:{MUTED}">{n_ideas} screened '
+             "ideas are in the attached PDF and the weekly scan. They are "
+             "research, not tickets.</div>") if n_ideas else ""
+    footer = (f'<tr><td style="padding:20px">{ideas}'
+              f'<div style="font-size:12px;color:{MUTED};line-height:1.5;margin-top:8px">'
+              "Information, not financial advice. Prices can lag about 15 "
+              "minutes; levels are in each stock's own currency (pence for "
+              "London listings). Every trade is your own decision, made in "
+              "Trading 212.</div></td></tr>")
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>Portfolio report</title></head>
+<body style="margin:0;padding:0;background:#EEF0F3;font-family:{FONT}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+ style="background:#EEF0F3"><tr><td align="center" style="padding:12px 8px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+ style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
+<tr><td style="padding:18px 20px 0">
+<div style="font-size:12px;color:{MUTED}">Richie Rich v1.2 · {_e(model.get('generated_at'))}</div>
+<div style="font-size:22px;font-weight:800;color:{colour};margin-top:4px">{_e(text)}</div>
+</td></tr>
+{"".join(secs)}
+{footer}
+</table></td></tr></table></body></html>"""
+
+
+def plain_text_v12(model: dict, res: dict) -> str:
+    import actions
+    text, _ = verdict_v12(res)
+    lines = [f"Portfolio report v1.2 - {model.get('generated_at', '')}", "", text, ""]
+    for a in res["actions"]:
+        lines.append(f"[{a['group'].upper()}] {a['name']}: {a['title']}")
+        if a.get("ticket") and not a.get("blocked"):
+            lines += ["  " + ln for ln in
+                      actions.ticket_text(a["ticket"], a["name"]).splitlines()]
+    lines += ["", "Information, not financial advice."]
+    return "\n".join(lines)

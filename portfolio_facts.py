@@ -118,7 +118,8 @@ def _level_text(price, level, note):
     return txt + ("." if txt and not txt.endswith(".") else "")
 
 
-def build_considerations(df_pos, plan: dict, facts: dict, quote) -> dict:
+def build_considerations(df_pos, plan: dict, facts: dict, quote,
+                         include_cash: bool = True) -> dict:
     """Plan-anchored observations to evaluate, shared by the app and the batch
     report. Never directives: every item reflects a level the user set."""
     hold_rules = (plan or {}).get("holdings", {})
@@ -163,7 +164,7 @@ def build_considerations(df_pos, plan: dict, facts: dict, quote) -> dict:
                          "detail": f["detail"]})
 
     free = (facts or {}).get("totals", {}).get("cash_free")
-    if free and free > 0:
+    if include_cash and free and free > 0:
         buy.append({"subject": "Cash available", "status": "Dry powder",
                     "detail": f"£{free:,.0f} is uninvested and available to "
                               "deploy against your plan."})

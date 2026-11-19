@@ -23,7 +23,6 @@ import screeners
 import t212_client as t212
 import plan_page
 import proposals_page
-import today_page
 import yahoo_data as yd
 
 st.set_page_config(page_title="Richie Ric | My Portfolio", page_icon="📊", layout="wide")
@@ -135,7 +134,6 @@ px.defaults.color_discrete_sequence = [
     "#8A6FE8", "#3EC1D3", "#F09A5C", "#9AA5B1",
 ]
 
-PAGE_WELCOME = "🏠 Welcome"
 PAGE_TODAY = "🎯 Today"
 PAGE_PROPOSALS = "📥 Proposals"
 PAGE_PLAN = "📋 My Plan"
@@ -144,8 +142,6 @@ PAGE_DIVERSIFY = "🧩 Diversification"
 PAGE_RESEARCH = "🔬 Research a Stock"
 PAGE_HUNT = "🔍 Bargain Hunt"
 PAGE_INCOME = "💰 Income & History"
-PAGES = [PAGE_WELCOME, PAGE_TODAY, PAGE_PLAN, PAGE_PORTFOLIO, PAGE_DIVERSIFY, PAGE_RESEARCH,
-         PAGE_HUNT, PAGE_INCOME]
 
 # v1.1 (behind a toggle): Research + Bargain Hunt merge into one Explore tab.
 PAGE_EXPLORE = "🔭 Explore"
@@ -204,19 +200,23 @@ if "symbol" in st.query_params:
     st.session_state["page"] = PAGE_RESEARCH
     st.query_params.clear()
 
-# Deep-link from the report email: ?page=plan opens My Plan (proposals).
-if st.query_params.get("page") == "plan":
-    st.session_state["page"] = PAGE_PLAN
-    st.session_state["v11"] = True
+# Layout A/B: v1.1 (current default) or v1.2 (preview). URL ?v=1.2 picks
+# one once; after that the sidebar choice rules. v1.0 is retired.
+LAYOUTS = ["v1.1", "v1.2"]
+if "layout" not in st.session_state:
+    _v = st.query_params.get("v", "")
+    st.session_state["layout"] = f"v{_v}" if f"v{_v}" in LAYOUTS else "v1.1"
+
+# Deep-link from the report email: ?page=plan opens My Plan (proposals),
+# ?page=today opens Today.
+if st.query_params.get("page") in ("plan", "today"):
+    st.session_state["page"] = (PAGE_PLAN if st.query_params.get("page") == "plan"
+                                else PAGE_TODAY)
     st.query_params.clear()
 
 if "page" not in st.session_state:
-    st.session_state["page"] = PAGE_WELCOME
-
-# v1.1 is the default layout. URL ?v=1.0 opts back into the classic layout
-# once; after that the sidebar toggle rules.
-if "v11" not in st.session_state:
-    st.session_state["v11"] = st.query_params.get("v") != "1.0"
+    st.session_state["page"] = PAGE_TODAY
+V12 = st.session_state.get("layout") == "v1.2"
 
 if "grounding_quote" not in st.session_state:
     st.session_state["grounding_quote"] = random.choice(GROUNDING_QUOTES)
@@ -233,7 +233,7 @@ def show_grounding_quote():
         st.rerun()
 
 
-if not st.session_state.get("grounding_quote_seen", False):
+if not V12 and not st.session_state.get("grounding_quote_seen", False):
     st.session_state["grounding_quote_seen"] = True   # fire once per session
     show_grounding_quote()
 
@@ -259,6 +259,11 @@ def cash(key, secret, env):
 @st.cache_data(ttl=3600, show_spinner=False)
 def dividends(key, secret, env):
     return t212.get_dividends(key, secret, env)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def pending_orders(key, secret, env):
+    return t212.get_pending_orders(key, secret, env)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -461,9 +466,9 @@ elif auto:
     st.sidebar.caption("Auto-refresh needs Streamlit 1.37 or newer: run "
                        "pip install -U streamlit.")
 
-st.sidebar.toggle("✨ v1.1 layout", key="v11",
-                  help="The current layout. Toggle off for the classic v1.0 "
-                       "layout.")
+st.sidebar.radio("Layout", LAYOUTS, key="layout", horizontal=True,
+                 help="v1.2 is the preview: protect first, sized order "
+                      "tickets, risk tiles. Compare it with v1.1.")
 
 if st.sidebar.button("🔑 Configure key"):
     st.session_state["show_gate"] = True
@@ -598,18 +603,17 @@ ppl_pct = (ppl / invested * 100) if ppl is not None and invested else None
 
 # ---------- navigation ----------
 
-v11 = bool(st.session_state.get("v11"))
-nav_pages = PAGES_V11 if v11 else PAGES
-# keep deep-linked Research/Hunt reachable under Explore in v1.1
-if v11 and st.session_state.get("page") in (PAGE_RESEARCH, PAGE_HUNT):
+nav_pages = PAGES_V11
+# keep deep-linked Research/Hunt reachable under Explore
+if st.session_state.get("page") in (PAGE_RESEARCH, PAGE_HUNT):
     st.session_state["page"] = PAGE_EXPLORE
-if v11 and st.session_state.get("page") in (PAGE_DIVERSIFY, PAGE_INCOME):
+if st.session_state.get("page") in (PAGE_DIVERSIFY, PAGE_INCOME):
     st.session_state["page"] = PAGE_PORTFOLIO
 # Proposals now live inside My Plan
 if st.session_state.get("page") == PAGE_PROPOSALS:
     st.session_state["page"] = PAGE_PLAN
 if st.session_state.get("page") not in nav_pages:
-    st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
+    st.session_state["page"] = PAGE_TODAY
 _n_props = proposals_page.pending_count(df_pos)
 page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page",
@@ -617,92 +621,32 @@ page = st.radio("Navigation", nav_pages, horizontal=True,
                                        if p == PAGE_PLAN and _n_props else p))
 st.divider()
 
-# v1.1 sub-tabs route to the existing page blocks (no duplicate logic)
-if v11 and page == PAGE_PORTFOLIO:
+# sub-tabs route to the existing page blocks (no duplicate logic)
+if page == PAGE_PORTFOLIO:
     _psub = st.radio("Portfolio", ["Holdings", "Diversification",
                                    "Income & history"],
                      horizontal=True, key="pf_sub")
     page = (PAGE_DIVERSIFY if _psub == "Diversification"
             else PAGE_INCOME if _psub == "Income & history" else PAGE_PORTFOLIO)
-elif v11 and page == PAGE_EXPLORE:
+elif page == PAGE_EXPLORE:
     _sub = st.radio("Explore", ["🔬 Research a stock", "🔍 Bargain Hunt"],
                     horizontal=True, key="explore_sub")
     page = PAGE_RESEARCH if _sub.startswith("🔬") else PAGE_HUNT
 
 
-# ---------- Page: Welcome ----------
+# ---------- Page: My Plan ----------
 
-if page == PAGE_WELCOME:
-    st.markdown(
-        "# Welcome to Richie Ric\n"
-        "#### Your Trading 212 portfolio, explained in plain English."
-    )
-
-    st.markdown("### Security")
-    s1, s2 = st.columns(2)
-    with s1:
-        st.markdown(
-            "**Looks, never touches.** Connects with a read-only key - "
-            "nothing here can trade or move money.\n\n"
-            "**Never stored.** Your key isn't saved, logged or shared. "
-            "Revoke it in Trading 212 any time."
-        )
-    with s2:
-        st.markdown(
-            "**Private from AI.** Summaries use public market data only - "
-            "never your holdings.\n\n"
-            "**Encrypted in transit.** HTTPS everywhere, and no database "
-            "behind it."
-        )
-
-    st.markdown("### What's inside")
-    st.markdown(
-        "**🎯 Today** - alerts against your plan: stops, buy zones, "
-        "concentration and upcoming results.\n\n"
-        "**📈 My Portfolio** - what you own, what you paid, how it's doing.\n\n"
-        "**🧩 Diversification** - your money by holding, industry, and "
-        "stocks vs funds.\n\n"
-        "**🔬 Research a Stock** - price history, fundamentals, analyst "
-        "views and news for any ticker.\n\n"
-        "**🔍 Bargain Hunt** - six evidence-based screens across ~1,300 "
-        "US, UK and EU companies (large and mid caps), each with an AI "
-        "summary.\n\n"
-        "**💰 Income & History** - dividends, past orders, cash in and out."
-    )
-
-    st.markdown("### Get started")
-    st.markdown(
-        f"1. Create a **read-only** API key in "
-        f"[Trading 212 settings ↗]({T212_SETTINGS_URL}) "
-        f"([guide ↗]({T212_KEY_GUIDE_URL})).\n"
-        "2. **Configure your key** - paste it on the connect screen "
-        "(open it any time via *🔑 Configure key* in the sidebar).\n"
-        "3. Start with My Portfolio - the sidebar glossary explains any "
-        "unfamiliar term."
-    )
-
-    st.caption(
-        "Information, not financial advice. Prices can lag ~15 minutes. "
-        "All decisions happen in your Trading 212 app."
-    )
-
-    def _go_portfolio():
-        st.session_state["page"] = PAGE_PORTFOLIO
-
-    st.button("See my portfolio →", type="primary", on_click=_go_portfolio)
-
-
-# ---------- Page: Today ----------
-
-elif page == PAGE_PLAN:
+if page == PAGE_PLAN:
     plan_page.render(df_pos, total, live_quote)
 
 elif page == PAGE_TODAY:
-    if v11:
+    if V12:
+        import today_v12
+        today_v12.render(df_pos, total, free, live_quote, research_link,
+                         orders=pending_orders(KEY, SECRET, ENV))
+    else:
         import today_v11
         today_v11.render(df_pos, total, free, live_quote, research_link, profile)
-    else:
-        today_page.render(df_pos, total, free, live_quote, research_link, profile)
 
 
 # ---------- Page: My Portfolio ----------

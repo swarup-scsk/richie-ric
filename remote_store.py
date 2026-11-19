@@ -166,6 +166,20 @@ def write_plan(plan: dict, expect_rev: int | None) -> dict:
     return plan
 
 
+def read_doc(name: str):
+    """Any small encrypted document stored as a repo variable."""
+    val = _get_var(name)
+    return decrypt(val) if val else None
+
+
+def write_doc(name: str, doc) -> None:
+    _cache.pop(name, None)
+    enc = encrypt(doc)
+    if len(enc) > MAX_VALUE:
+        raise StoreError(f"{name} is too large to store")
+    _put_var(name, enc)
+
+
 def read_log() -> list:
     val = _get_var(LOG_VAR)
     return decrypt(val) if val else []

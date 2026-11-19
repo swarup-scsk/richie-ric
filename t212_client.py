@@ -116,6 +116,15 @@ def get_positions(api_key: str, api_secret: str = "",
     return _get("/equity/positions", api_key, api_secret, environment) or []
 
 
+def get_pending_orders(api_key: str, api_secret: str = "",
+                       environment: str = "live") -> list | None:
+    """Open orders (limit, stop...). None if the key may not read orders."""
+    try:
+        return _get("/equity/orders", api_key, api_secret, environment) or []
+    except Exception:  # noqa: BLE001 - 401/403 scope, network: unknown, not empty
+        return None
+
+
 def get_dividends(api_key: str, api_secret: str = "",
                   environment: str = "live") -> list:
     return _get_paginated("/equity/history/dividends",
