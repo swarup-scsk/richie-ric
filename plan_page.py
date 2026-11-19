@@ -287,7 +287,7 @@ def render(df_pos, total, quote):
     plan = plan_rules.resolve(raw)  # never raises; unresolved levels flagged
 
     # ---------------- 1. proposals
-    items = proposals_page.pending_items() if local else []
+    items = proposals_page.pending_items(df_pos) if local else []
     if local:
         with st.container(border=True):
             proposals_page.render_inbox(df_pos, total, quote, items)

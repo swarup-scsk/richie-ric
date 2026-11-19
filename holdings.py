@@ -97,6 +97,8 @@ def build_positions(pos: list, lookup: dict, quote) -> pd.DataFrame:
             "Today": day_pct, "Worth now": value, "You paid": cost,
             "Gain/Loss": pnl, "Gain/Loss %": pnl_pct,
             "CCY": ccy or q.get("currency"), "Price check": check,
+            "Opened": str(p.get("createdAt") or p.get("initialFillDate")
+                          or "")[:10] or None,
         })
     df = pd.DataFrame(rows)
     if not df.empty:
@@ -128,6 +130,14 @@ def make_live_quote(df_pos: pd.DataFrame, quote):
             q["check"] = check
         return q
     return live
+
+
+def opened_dates(df_pos: pd.DataFrame) -> dict:
+    """{yahoo symbol: first-bought date} for anchoring trailing stops."""
+    if df_pos is None or df_pos.empty or "Opened" not in df_pos:
+        return {}
+    return {r["Yahoo"]: r["Opened"] for _, r in df_pos.iterrows()
+            if r["Yahoo"] and r["Yahoo"] != "unmapped" and r.get("Opened")}
 
 
 def mismatches(df_pos: pd.DataFrame) -> list[str]:

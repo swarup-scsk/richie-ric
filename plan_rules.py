@@ -181,6 +181,32 @@ def _resolve_entry(entry: dict, symbol: str, history) -> dict:
     return out
 
 
+# When each holding was first bought ({yahoo symbol: "YYYY-MM-DD"}), from
+# Trading 212. A trailing stop with no "since" counts highs only from then:
+# a high reached before you owned the stock must never trigger your stop.
+OPENED: dict = {}
+
+
+def set_opened(dates: dict | None) -> None:
+    OPENED.clear()
+    OPENED.update({k: v for k, v in (dates or {}).items() if k and v})
+
+
+def _anchor(entry: dict, symbol: str) -> dict:
+    """Entry with trailing rules anchored to the purchase date, if known."""
+    opened = OPENED.get(symbol)
+    if not opened or not isinstance(entry, dict):
+        return entry
+    out = dict(entry)
+    for field in LEVEL_FIELDS:
+        rule = out.get(field)
+        if isinstance(rule, dict) and rule.get("type") == "trailing":
+            since = rule.get("since")
+            if not since or since < opened:
+                out[field] = {**rule, "since": opened}
+    return out
+
+
 def resolve(plan: dict, history=None) -> dict:
     """Copy of the plan with every rule turned into today's level. Never raises."""
     if not plan:
@@ -188,7 +214,7 @@ def resolve(plan: dict, history=None) -> dict:
     history = history or _history
     out = copy.deepcopy(plan)
     out["holdings"] = {
-        sym: _resolve_entry(rule or {}, sym, history)
+        sym: _resolve_entry(_anchor(rule or {}, sym), sym, history)
         for sym, rule in (plan.get("holdings") or {}).items()
     }
     out["watchlist"] = [

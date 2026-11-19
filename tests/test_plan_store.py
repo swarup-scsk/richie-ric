@@ -32,3 +32,18 @@ def test_move_bought_and_remove():
     new, moved = plan_store.move_bought_to_holdings(plan, {"AIR.PA"})
     assert moved == ["Airbus"] and new["holdings"]["AIR.PA"]["stop"] == 168 and not new["watchlist"]
     assert plan_store.remove_entry(new, "AIR.PA", "holding")["holdings"] == {}
+
+
+def test_pending_drops_proposals_for_sold_stocks():
+    import plan_store
+    doc = {"items": [
+        {"key": "a", "symbol": "WMT", "field": "stop", "created": "2026-11-10",
+         "expires": "2099-01-01"},
+        {"key": "b", "symbol": "ENR.DE", "field": "buy_below",
+         "created": "2026-11-10", "expires": "2099-01-01"},
+        {"key": "c", "symbol": "GOOGL", "field": "stop", "created": "2026-11-10",
+         "expires": "2099-01-01"}]}
+    plan = {"watchlist": [{"symbol": "ENR.DE"}]}
+    got = {p["symbol"] for p in plan_store.pending(plan, doc, owned={"GOOGL"})}
+    assert got == {"ENR.DE", "GOOGL"}
+    assert len(plan_store.pending(plan, doc)) == 3

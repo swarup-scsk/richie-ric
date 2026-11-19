@@ -299,9 +299,11 @@ def save_local_proposals(doc: dict) -> None:
         json.dump(doc, f, indent=2, ensure_ascii=False, default=str)
 
 
-def pending(plan: dict, *docs) -> list[dict]:
+def pending(plan: dict, *docs, owned: set | None = None) -> list[dict]:
     """Undecided, unexpired proposals from all sources, newest first,
-    one per (symbol, field)."""
+    one per (symbol, field). With `owned`, proposals for stocks you neither
+    own nor want to buy are left out (you sold them)."""
+    wanted = {w.get("symbol") for w in (plan or {}).get("watchlist") or []}
     decided = {d.get("key") for d in (plan or {}).get("decided") or []}
     now = dt.datetime.now(dt.timezone.utc).isoformat()
     seen, out = set(), []
@@ -309,6 +311,8 @@ def pending(plan: dict, *docs) -> list[dict]:
     items.sort(key=lambda p: p.get("created", ""), reverse=True)
     for p in items:
         if p.get("key") in decided or (p.get("expires") or "") < now:
+            continue
+        if owned is not None and p.get("symbol") not in owned | wanted:
             continue
         k = (p["symbol"], p["field"])
         if k in seen:

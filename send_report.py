@@ -45,8 +45,48 @@ def send(pdf_path: str | None, subject: str, body: str = "",
             msg.add_attachment(f.read(), maintype="application", subtype="pdf",
                                filename=os.path.basename(pdf_path))
 
-    context = ssl.create_default_context()
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=60) as server:
-        server.starttls(context=context)
-        server.login(sender, password)
-        server.send_message(msg)
+    _deliver(msg, sender, password)
+
+
+# Gmail sometimes drops the connection from GitHub's runners. Try STARTTLS on
+# 587, then SSL on 465, with a pause between attempts. A wrong password is not
+# retried (it would only fail again).
+ATTEMPTS = (("starttls", 587), ("ssl", 465), ("starttls", 587))
+RETRY_WAIT_S = 20
+
+
+def _deliver(msg, sender, password, attempts=ATTEMPTS, wait=RETRY_WAIT_S,
+             smtp=smtplib.SMTP, smtp_ssl=smtplib.SMTP_SSL, sleep=None):
+    import time
+    sleep = sleep or time.sleep
+    last = None
+    for i, (how, port) in enumerate(attempts, 1):
+        stage = "connect"
+        try:
+            context = ssl.create_default_context()
+            if how == "ssl":
+                server = smtp_ssl(SMTP_HOST, port, timeout=60, context=context)
+            else:
+                server = smtp(SMTP_HOST, port, timeout=60)
+            with server:
+                if how == "starttls":
+                    stage = "starttls"
+                    server.starttls(context=context)
+                stage = "login"
+                server.login(sender, password)
+                stage = "send"
+                server.send_message(msg)
+            if i > 1:
+                print(f"Email sent on attempt {i} ({how}:{port}).")
+            return
+        except smtplib.SMTPAuthenticationError:
+            print("Email login refused: check GMAIL_APP_PASSWORD "
+                  "(Google revokes app passwords when the account password changes).")
+            raise
+        except (smtplib.SMTPException, OSError) as e:
+            last = e
+            print(f"Email attempt {i} failed at {stage} ({how}:{port}): "
+                  f"{type(e).__name__}: {e}")
+            if i < len(attempts):
+                sleep(wait)
+    raise last

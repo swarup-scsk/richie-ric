@@ -556,9 +556,11 @@ df_pos = load_positions_df(KEY, SECRET, ENV)
 # Plan checks use Trading 212's own price for holdings, Yahoo for the rest
 live_quote = holdings.make_live_quote(df_pos, quote)
 # If Yahoo history is blocked here, rule-based stops fall back to the levels
-# the daily run calculated (never silently unchecked).
+# the daily run calculated (never silently unchecked). Trailing stops count
+# highs only from when you bought.
 try:
     import plan_rules
+    plan_rules.set_opened(holdings.opened_dates(df_pos))
     plan_rules.set_fallback(plan_page._run_summary())
 except Exception:  # noqa: BLE001
     pass

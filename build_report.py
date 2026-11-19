@@ -332,6 +332,8 @@ def main():
         _write_json(out_dir, "run_summary.json", summary)
         return 1
     owned, names, weights = _portfolio_context(df_pos, total)
+    __import__("plan_rules").set_opened(holdings.opened_dates(df_pos))
+    print(f"Purchase dates known for {len(holdings.opened_dates(df_pos))} holdings")
 
     # 2. reconcile the plan with what you own (in memory; the file is untouched)
     raw = _load_raw_plan()

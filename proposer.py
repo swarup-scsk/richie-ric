@@ -357,9 +357,16 @@ def generate(df_pos, total, raw_plan: dict, quote, history=None, news=None,
     decided_keys = {d.get("key") for d in raw_plan.get("decided") or []}
 
     # carry forward undecided, unexpired proposals from the previous run
+    owned_now = None
+    if df_pos is not None and not df_pos.empty:
+        owned_now = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+    wanted = {w.get("symbol") for w in raw_plan.get("watchlist") or []}
     pending = []
     for p in (previous or {}).get("items", []):
         if p.get("key") in decided_keys:
+            continue
+        if owned_now is not None and p.get("symbol") not in owned_now | wanted:
+            log(f"Dropped proposal for {p.get('symbol')}: no longer owned or wanted")
             continue
         if (p.get("expires") or "") < now.isoformat():
             continue

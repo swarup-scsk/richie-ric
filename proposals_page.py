@@ -237,9 +237,12 @@ def _settings_panel():
                    "so the app and the morning PDF always use one model.")
 
 
-def pending_items() -> list:
+def pending_items(df_pos=None) -> list:
     raw = plan_store.load_raw()
-    return plan_store.pending(raw, *_docs())
+    owned = None
+    if df_pos is not None and not df_pos.empty:
+        owned = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+    return plan_store.pending(raw, *_docs(), owned=owned)
 
 
 def render_inbox(df_pos, total, quote, items: list):
