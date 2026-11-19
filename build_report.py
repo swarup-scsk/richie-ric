@@ -228,7 +228,8 @@ def _portfolio_context(df_pos, total):
             sym = r["Yahoo"]
             if not sym or sym == "unmapped":
                 continue
-            owned.add(sym)
+            if float(r.get("Worth now") or 0) >= holdings.PLAN_MIN_GBP:
+                owned.add(sym)   # the plan follows these; slivers are ignored
             names[sym] = r["Name"]
             if total:
                 weights[sym] = float(r["Worth now"]) / total * 100
@@ -395,7 +396,7 @@ def main():
     summary.update({
         "ok": True,
         "finished_at": dt.datetime.now(LONDON).isoformat(),
-        "positions": len(owned),
+        "positions": 0 if df_pos is None else len(df_pos),
         "new_events": new_events,
         "plan_flags": flags,
         "crossed": crossed,

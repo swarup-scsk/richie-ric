@@ -17,6 +17,7 @@ import time
 
 import streamlit as st
 
+import holdings
 import llm_client
 import plan_store
 import proposer
@@ -241,7 +242,7 @@ def pending_items(df_pos=None) -> list:
     raw = plan_store.load_raw()
     owned = None
     if df_pos is not None and not df_pos.empty:
-        owned = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+        owned = holdings.planned_symbols(df_pos)
     return plan_store.pending(raw, *_docs(), owned=owned)
 
 

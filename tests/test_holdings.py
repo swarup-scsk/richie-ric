@@ -46,3 +46,18 @@ def test_live_quote_uses_trading212_price():
     live = holdings.make_live_quote(df, lambda s: {"last_price": 1300, "currency": "GBp", "previous_close": 1340})
     q = live("RR.L")
     assert q["last_price"] == 1369.6 and q["source"] == "Trading 212" and q["previous_close"] == 1340
+
+
+def test_plan_ignores_slivers_under_100_pounds():
+    import pandas as pd
+    import holdings
+    df = pd.DataFrame([{"Yahoo": "GOOGL", "Worth now": 6800.0},
+                       {"Yahoo": "WMT", "Worth now": 3.2},
+                       {"Yahoo": "unmapped", "Worth now": 500.0}])
+    assert holdings.planned_symbols(df) == {"GOOGL"}
+    plan = {"holdings": {"GOOGL": {"stop": 300}, "WMT": {"stop": 122}},
+            "watchlist": [{"symbol": "ENR.DE"}]}
+    out = holdings.plan_for_positions(plan, df)
+    assert set(out["holdings"]) == {"GOOGL"}
+    assert out["watchlist"] == plan["watchlist"]
+    assert holdings.plan_for_positions(plan, pd.DataFrame()) is plan

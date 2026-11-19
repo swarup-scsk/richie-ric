@@ -20,6 +20,7 @@ import datetime as dt
 import hashlib
 import json
 
+import holdings
 import llm_client
 import plan_rules
 import portfolio_facts
@@ -359,7 +360,7 @@ def generate(df_pos, total, raw_plan: dict, quote, history=None, news=None,
     # carry forward undecided, unexpired proposals from the previous run
     owned_now = None
     if df_pos is not None and not df_pos.empty:
-        owned_now = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+        owned_now = holdings.planned_symbols(df_pos)
     wanted = {w.get("symbol") for w in raw_plan.get("watchlist") or []}
     pending = []
     for p in (previous or {}).get("items", []):
@@ -398,7 +399,7 @@ def generate(df_pos, total, raw_plan: dict, quote, history=None, news=None,
                 names[r["Yahoo"]] = r["Name"]
     owned = None
     if df_pos is not None and not df_pos.empty:
-        owned = {s for s in df_pos["Yahoo"] if s and s != "unmapped"}
+        owned = holdings.planned_symbols(df_pos)
         for _, r in df_pos.iterrows():
             names.setdefault(r["Yahoo"], r["Name"])
     universe = build_universe(plan, owned, weights, names)

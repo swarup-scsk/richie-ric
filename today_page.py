@@ -17,6 +17,7 @@ import os
 import pandas as pd
 import streamlit as st
 
+import holdings
 import plan_rules
 import portfolio_facts
 import report_ideas
@@ -210,6 +211,7 @@ def _alert(kind: str, text: str):
 def render(df_pos: pd.DataFrame, total, free, quote, research_link,
            profile=None):
     plan, is_example = load_plan()
+    plan = holdings.plan_for_positions(plan, df_pos)  # ignore slivers under £100
     limits = plan.get("limits", {})
     hold_rules = plan.get("holdings", {})
     watch = plan.get("watchlist", [])

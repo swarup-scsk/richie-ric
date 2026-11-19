@@ -230,6 +230,7 @@ def render(df_pos, total, quote):
         return
     live = df_pos is not None and not df_pos.empty
     owned = ({s for s in df_pos["Yahoo"] if s and s != "unmapped"} if live else set())
+    planned = holdings.planned_symbols(df_pos) if live else set()
     names = {r["Yahoo"]: r["Name"] for _, r in df_pos.iterrows()} if live else {}
     weights = ({r["Yahoo"]: float(r["Worth now"]) / total * 100
                 for _, r in df_pos.iterrows()} if live and total else {})
@@ -238,7 +239,7 @@ def render(df_pos, total, quote):
 
     # want-to-buy stocks you now own move to holdings, keeping their stop
     if local and live:
-        new, moved = plan_store.move_bought_to_holdings(raw, owned)
+        new, moved = plan_store.move_bought_to_holdings(raw, planned)
         if moved:
             msg = plan_store.save_and_sync(new)
             for n in moved:
@@ -305,7 +306,7 @@ def render(df_pos, total, quote):
     syms = sorted(owned, key=lambda s: -(weights.get(s) or 0)) if live else list(holds)
     rows, hidden = [], 0
     for sym in syms:
-        e = holds.get(sym) or {}
+        e = (holds.get(sym) or {}) if (not live or sym in planned) else {}
         w = weights.get(sym)
         has_rule = bool(e) or any(k[0] == sym for k in pending)
         if live and not has_rule and not show_small and (w or 0) < SMALL_PCT:
@@ -339,10 +340,11 @@ def render(df_pos, total, quote):
         st.caption(f"{hidden} small positions (under {SMALL_PCT:g}% each, no "
                    "rules) hidden. They still count towards your limits.")
 
-    not_owned = [s for s in holds if live and s not in owned]
+    not_owned = [s for s in holds if live and s not in planned]
     if local and not_owned:
-        st.warning("In your plan as holdings, but you don't own them. The AI "
-                   "ignores them; remove them to keep the plan honest.")
+        st.warning("In your plan as holdings, but you don't own them (or hold "
+                   f"less than £{holdings.PLAN_MIN_GBP}). The plan and the AI "
+                   "ignore them; remove them to keep the plan honest.")
         for s in not_owned:
             c1, c2 = st.columns([4, 1])
             c1.markdown(f"**{_esc(holds[s].get('name') or s)}** · {_esc(s)}")
@@ -354,7 +356,7 @@ def render(df_pos, total, quote):
     rows, ideas = [], []
     for e in plan.get("watchlist") or []:
         sym = e.get("symbol")
-        if live and sym in owned:
+        if live and sym in planned:
             continue
         px = (quote(sym) or {}).get("last_price") if sym else None
         label, _ = portfolio_facts.watch_status(px, e)

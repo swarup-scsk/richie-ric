@@ -132,6 +132,32 @@ def make_live_quote(df_pos: pd.DataFrame, quote):
     return live
 
 
+# Positions worth less than this (in pounds) are ignored by the plan: no rules,
+# no proposals, no alerts. They still count towards your limits and totals.
+PLAN_MIN_GBP = 100
+
+
+def planned_symbols(df_pos: pd.DataFrame, min_gbp: float = PLAN_MIN_GBP) -> set:
+    """Yahoo symbols you hold at least `min_gbp` of: the ones the plan follows."""
+    if df_pos is None or df_pos.empty:
+        return set()
+    return {r["Yahoo"] for _, r in df_pos.iterrows()
+            if r["Yahoo"] and r["Yahoo"] != "unmapped"
+            and float(r.get("Worth now") or 0) >= min_gbp}
+
+
+def plan_for_positions(plan: dict, df_pos: pd.DataFrame) -> dict:
+    """Plan without holdings rules for positions under PLAN_MIN_GBP (or sold).
+    Unchanged when positions are unknown."""
+    if not plan or df_pos is None or df_pos.empty:
+        return plan
+    keep = planned_symbols(df_pos)
+    out = dict(plan)
+    out["holdings"] = {s: r for s, r in (plan.get("holdings") or {}).items()
+                       if s in keep}
+    return out
+
+
 def opened_dates(df_pos: pd.DataFrame) -> dict:
     """{yahoo symbol: first-bought date} for anchoring trailing stops."""
     if df_pos is None or df_pos.empty or "Opened" not in df_pos:

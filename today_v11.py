@@ -12,6 +12,7 @@ import datetime as dt
 import pandas as pd
 import streamlit as st
 
+import holdings
 import plan_rules
 import portfolio_facts
 import today_page  # reuse load_plan, _render_considerations, _render_ideas
@@ -71,6 +72,7 @@ def _holdings_table(df_pos, base, hold_rules, quote):
 
 def render(df_pos, total, free, quote, research_link, profile):
     plan, _is_example = today_page.load_plan()
+    plan = holdings.plan_for_positions(plan, df_pos)  # ignore slivers under £100
     hold_rules = plan.get("holdings", {})
     watch = plan.get("watchlist", [])
     events = plan.get("events", [])
