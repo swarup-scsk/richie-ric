@@ -290,45 +290,72 @@ def plain_text(model: dict) -> str:
 
 
 # ------------------------------------------------------------------ v1.2
+# Calm, Apple-like styling (theme_v12): system font, soft canvas, white cards,
+# hairlines, one blue accent, muted status dots. v1.1 above is unchanged.
 
-_GROUP_STYLE = {"protect": ("PROTECT", RED), "check": ("CHECK", AMBER),
-                "ready": ("READY", "#1d4ed8")}
+import theme_v12 as _t
+
+_GROUP_STYLE = {g: v for g, v in _t.STATUS.items()}
+
+
+def _chip12(group: str) -> str:
+    label, dot, tint, text = _t.STATUS[group]
+    return (f'<span style="display:inline-block;font-size:12px;font-weight:500;'
+            f'color:{text};background:{tint};border-radius:999px;padding:2px 10px;'
+            f'white-space:nowrap">&#9679;&nbsp;{label}</span>')
+
+
+def _sec12(title: str, inner: str, note: str = "") -> str:
+    n = (f'<div style="font-size:13px;color:{_t.SECOND};margin:2px 0 10px">'
+         f'{_e(note)}</div>') if note else ""
+    return (f'<tr><td style="padding:22px 22px 0">'
+            f'<div style="font-size:17px;font-weight:600;letter-spacing:-0.01em;'
+            f'color:{_t.INK};margin-bottom:4px">{_e(title)}</div>{n}{inner}</td></tr>')
+
+
+def _row12(left: str, right: str = "", sub: str = "") -> str:
+    s_ = (f'<div style="font-size:13px;color:{_t.SECOND};margin-top:3px;'
+          f'line-height:1.45">{sub}</div>' if sub else "")
+    return (f'<tr><td style="padding:12px 0;border-bottom:1px solid {_t.HAIR};'
+            f'font-size:15px;color:{_t.INK};vertical-align:top">{left}{s_}</td>'
+            f'<td style="padding:12px 0 12px 8px;border-bottom:1px solid {_t.HAIR};'
+            f'text-align:right;vertical-align:top;white-space:nowrap">{right}</td></tr>')
 
 
 def _ticket_html(t: dict, name: str) -> str:
     import actions
     txt = _e(actions.ticket_text(t, name)).replace("\n", "<br>")
-    return (f'<div style="font-family:Menlo,Consolas,monospace;font-size:13px;'
-            f'background:{BG};border:1px solid {LINE};border-radius:8px;'
-            f'padding:8px 10px;margin-top:6px;color:{INK}">{txt}</div>')
+    return (f'<div style="font-family:{_t.MONO};font-size:13px;line-height:1.6;'
+            f'background:{_t.CANVAS};border-radius:12px;padding:10px 12px;'
+            f'margin-top:8px;color:{_t.INK}">{txt}</div>')
 
 
 def _action_rows(acts: list) -> str:
     rows = []
     for a in acts:
-        label, colour = _GROUP_STYLE[a["group"]]
         body = _e(a["detail"])
         if a.get("blocked"):
-            body += (f'<div style="color:{AMBER};margin-top:4px">Not now: '
+            body += (f'<div style="color:{_t.AMBER};margin-top:4px">Not now: '
                      f'{_e(a["blocked"])}.</div>')
         elif a.get("ticket"):
             body += _ticket_html(a["ticket"], a["name"])
         title = (stock_link(a.get("symbol"), a["name"]) if a.get("symbol")
                  else _e(a["name"]))
-        rows.append(_row(f"<b>{_e(a['title'])}</b> · {title}",
-                         _chip(label, colour), body))
+        rows.append(_row12(f"<span style='font-weight:600'>{_e(a['title'])}</span>"
+                           f" · {title}", _chip12(a["group"]), body))
     return _rows(rows)
 
 
 def _tiles_v12(model: dict, metrics: dict, cfg: dict) -> str:
     snap = model.get("snapshot") or {}
 
-    def tile(label, value, sub="", colour=INK):
-        return (f'<td width="50%" style="padding:6px;vertical-align:top">'
-                f'<div style="background:{BG};border-radius:10px;padding:10px 12px">'
-                f'<div style="font-size:12px;color:{MUTED}">{_e(label)}</div>'
-                f'<div style="font-size:18px;font-weight:700;color:{colour}">{value}</div>'
-                f'<div style="font-size:12px;color:{MUTED}">{sub}</div></div></td>')
+    def tile(label, value, sub="", colour=_t.INK):
+        return (f'<td width="50%" style="padding:5px;vertical-align:top">'
+                f'<div style="background:{_t.CANVAS};border-radius:14px;padding:12px 14px">'
+                f'<div style="font-size:12px;color:{_t.SECOND}">{_e(label)}</div>'
+                f'<div style="font-size:20px;font-weight:600;letter-spacing:-0.02em;'
+                f'color:{colour}">{value}</div>'
+                f'<div style="font-size:12px;color:{_t.SECOND}">{sub}</div></div></td>')
     orisk, cov, band = (metrics.get("open_risk_pct"),
                         metrics.get("stop_coverage_pct"), metrics.get("cash"))
     dd = model.get("drawdown_pct")
@@ -340,7 +367,7 @@ def _tiles_v12(model: dict, metrics: dict, cfg: dict) -> str:
             + '</tr><tr>'
             + tile("Open risk", f"{orisk:.1f}%" if orisk is not None else "-",
                    f"cap {cfg['max_open_risk_pct']:g}%",
-                   RED if orisk and orisk >= cfg["max_open_risk_pct"] else INK)
+                   _t.RED if orisk and orisk >= cfg["max_open_risk_pct"] else _t.INK)
             + tile("Stop orders resting", f"{cov:.0f}%" if cov is not None
                    else "unknown", "of single-stock value")
             + '</tr><tr>'
@@ -356,12 +383,12 @@ def verdict_v12(res: dict) -> tuple[str, str]:
     c = res["metrics"]["counts"]
     if c["protect"]:
         return (f"{c['protect']} to protect"
-                + (f", {c['check']} to check" if c["check"] else ""), RED)
+                + (f", {c['check']} to check" if c["check"] else ""), _t.INK)
     if c["check"] or c["ready"]:
         parts = [f"{c['check']} to check" if c["check"] else "",
                  f"{c['ready']} ready" if c["ready"] else ""]
-        return ", ".join(p for p in parts if p).capitalize(), AMBER
-    return "Nothing needs you today", GREEN
+        return ", ".join(p for p in parts if p).capitalize(), _t.INK
+    return "Nothing needs you today", _t.INK
 
 
 def render_v12(model: dict, res: dict, today: dt.date | None = None) -> str:
@@ -372,30 +399,32 @@ def render_v12(model: dict, res: dict, today: dt.date | None = None) -> str:
     secs = []
     if by["protect"]:
         btn = (f'<div style="padding:12px 0 0">'
-               + _button("Open Today in the app", f"{_app()}/?page=today&v=1.2", RED)
+               + _button("Open Today in the app", f"{_app()}/?page=today&v=1.2", _t.BLUE)
                + "</div>") if _app() else ""
-        secs.append(_section("Protect", _action_rows(by["protect"]) + btn,
+        secs.append(_sec12("Protect", _action_rows(by["protect"]) + btn,
                              "Do these first. Each has the order to place in "
                              "Trading 212."))
     if by["ready"]:
-        secs.append(_section("Ready tickets", _action_rows(by["ready"]),
+        secs.append(_sec12("Ready tickets", _action_rows(by["ready"]),
                              "Sized so a stop-out loses about "
                              f"{cfg['risk_per_trade_pct']:g}% of the account. "
                              "Place the stop the same day."))
     if by["check"]:
-        secs.append(_section("Check", _action_rows(by["check"])))
-    secs.append(_upcoming(model, today))
-    secs.append(_section("Snapshot", _tiles_v12(model, res["metrics"], cfg)))
+        secs.append(_sec12("Check", _action_rows(by["check"])))
+    up = _upcoming(model, today)
+    secs.append(up.replace(f"border-bottom:2px solid {MINT}", "border:0")
+                .replace("font-size:15px;font-weight:700", "font-size:17px;font-weight:600"))
+    secs.append(_sec12("Snapshot", _tiles_v12(model, res["metrics"], cfg)))
     hl = res.get("health") or {}
     if hl.get("issues"):
-        secs.append(_section(f"Plan health {hl['score']}%",
-                             _rows([_row(_e(i)) for i in hl["issues"][:6]])))
+        secs.append(_sec12(f"Plan health {hl['score']}%",
+                             _rows([_row12(_e(i)) for i in hl["issues"][:6]])))
     n_ideas = len(model.get("ideas") or [])
-    ideas = (f'<div style="font-size:13px;color:{MUTED}">{n_ideas} screened '
+    ideas = (f'<div style="font-size:13px;color:{_t.SECOND}">{n_ideas} screened '
              "ideas are in the attached PDF and the weekly scan. They are "
              "research, not tickets.</div>") if n_ideas else ""
     footer = (f'<tr><td style="padding:20px">{ideas}'
-              f'<div style="font-size:12px;color:{MUTED};line-height:1.5;margin-top:8px">'
+              f'<div style="font-size:12px;color:{_t.SECOND};line-height:1.5;margin-top:8px">'
               "Information, not financial advice. Prices can lag about 15 "
               "minutes; levels are in each stock's own currency (pence for "
               "London listings). Every trade is your own decision, made in "
@@ -405,14 +434,14 @@ def render_v12(model: dict, res: dict, today: dt.date | None = None) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light only">
 <title>Portfolio report</title></head>
-<body style="margin:0;padding:0;background:#EEF0F3;font-family:{FONT}">
+<body style="margin:0;padding:0;background:{_t.CANVAS};font-family:{_t.FONT};-webkit-font-smoothing:antialiased">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
- style="background:#EEF0F3"><tr><td align="center" style="padding:12px 8px">
+ style="background:{_t.CANVAS}"><tr><td align="center" style="padding:16px 10px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
- style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td style="padding:18px 20px 0">
-<div style="font-size:12px;color:{MUTED}">Richie Rich v1.2 · {_e(model.get('generated_at'))}</div>
-<div style="font-size:22px;font-weight:800;color:{colour};margin-top:4px">{_e(text)}</div>
+ style="max-width:600px;background:#ffffff;border-radius:20px;overflow:hidden">
+<tr><td style="padding:24px 22px 0">
+<div style="font-size:12px;color:{_t.SECOND};letter-spacing:.02em">RICHIE RICH · {_e(model.get('generated_at'))}</div>
+<div style="font-size:26px;font-weight:700;letter-spacing:-0.025em;color:{colour};margin-top:6px">{_e(text)}</div>
 </td></tr>
 {"".join(secs)}
 {footer}

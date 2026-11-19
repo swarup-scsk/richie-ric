@@ -217,6 +217,9 @@ if st.query_params.get("page") in ("plan", "today"):
 if "page" not in st.session_state:
     st.session_state["page"] = PAGE_TODAY
 V12 = st.session_state.get("layout") == "v1.2"
+if V12:
+    import theme_v12
+    st.markdown(theme_v12.CSS, unsafe_allow_html=True)
 
 if "grounding_quote" not in st.session_state:
     st.session_state["grounding_quote"] = random.choice(GROUNDING_QUOTES)
@@ -617,8 +620,9 @@ if st.session_state.get("page") not in nav_pages:
 _n_props = proposals_page.pending_count(df_pos)
 page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page",
-                format_func=lambda p: (f"{p} ({_n_props})"
-                                       if p == PAGE_PLAN and _n_props else p))
+                format_func=lambda p: (
+                    (p.split(" ", 1)[1] if V12 else p)
+                    + (f" ({_n_props})" if p == PAGE_PLAN and _n_props else "")))
 st.divider()
 
 # sub-tabs route to the existing page blocks (no duplicate logic)

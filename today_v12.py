@@ -15,30 +15,18 @@ import actions
 import holdings
 import plan_rules
 import plan_store
+import theme_v12
 import today_page
 
-_GROUP = {
-    "protect": ("PROTECT", "#B3261E", "#fbe9e7"),
-    "check": ("CHECK", "#9a6a06", "#fdf1dd"),
-    "ready": ("READY", "#1d4ed8", "#e8efff"),
-}
 _SNOOZE = {"Tomorrow": 1, "3 days": 3, "1 week": 7}
 
 
 def _chip(group: str) -> str:
-    label, fg, bg = _GROUP[group]
-    return (f"<span style='font-size:11px;font-weight:700;letter-spacing:.04em;"
-            f"color:{fg};background:{bg};border-radius:5px;padding:2px 8px;'>"
-            f"{label}</span>")
+    return theme_v12.chip(group)
 
 
-def _tile(col, label: str, value: str, sub: str, tone: str = "#111827"):
-    col.markdown(
-        f"<div style='background:#f6f7f9;border-radius:10px;padding:10px 12px;'>"
-        f"<div style='font-size:12px;color:#6b7280'>{label}</div>"
-        f"<div style='font-size:20px;font-weight:700;color:{tone}'>{value}</div>"
-        f"<div style='font-size:12px;color:#6b7280'>{sub}</div></div>",
-        unsafe_allow_html=True)
+def _tile(col, label: str, value: str, sub: str, alert: bool = False):
+    col.markdown(theme_v12.tile(label, value, sub, alert), unsafe_allow_html=True)
 
 
 def _last_report_line(s: dict | None) -> str:
@@ -58,14 +46,14 @@ def _card(a: dict, research_link):
         name = a["name"]
         link = (f"[{name}]({research_link(a['symbol'])})" if a.get("symbol")
                 else name)
-        c1.markdown(f"{_chip(a['group'])} &nbsp; **{a['title']}** · {link}",
-                    unsafe_allow_html=True)
+        c1.markdown(f"{_chip(a['group'])}", unsafe_allow_html=True)
+        c1.markdown(f"**{a['title']}** · {link}")
         c1.caption(a["detail"])
         if a.get("blocked"):
             c1.warning(f"Not now: {a['blocked']}.")
         t = a.get("ticket")
         if t and not a.get("blocked"):
-            with st.expander("Order ticket for Trading 212", expanded=a["group"] == "protect"):
+            with st.expander("Order ticket for Trading 212", expanded=a["key"].endswith(":stophit")):
                 st.code(actions.ticket_text(t, name), language=None)
         key = a["key"].replace(":", "_").replace(".", "_")
         if c2.button("Mark done", key=f"done_{key}", use_container_width=True):
@@ -98,7 +86,9 @@ def render(df_pos, total, free, quote, research_link, orders=None):
     m, acts, cfg = res["metrics"], res["actions"], res["settings"]
     c = m["counts"]
 
-    st.markdown("### Today")
+    d = dt.date.today()
+    st.caption(f"{d:%A} {d.day} {d:%B}".upper())
+    st.markdown("## Today")
     head = " · ".join(f"{n} {lbl}" for n, lbl in
                       ((c["protect"], "to protect"), (c["check"], "to check"),
                        (c["ready"], "ready")) if n) or "Nothing needs you today"
@@ -106,7 +96,7 @@ def render(df_pos, total, free, quote, research_link, orders=None):
         summary = plan_store.fetch_latest_run_summary()
     except Exception:  # noqa: BLE001
         summary = None
-    st.markdown(f"**{head}**")
+    st.markdown(f"#### {head}")
     st.caption(_last_report_line(summary)
                + (f" · {res['hidden']} done or snoozed" if res["hidden"] else ""))
 
@@ -117,12 +107,11 @@ def render(df_pos, total, free, quote, research_link, orders=None):
           f"{dd:+.1f}%" if isinstance(dd, (int, float)) else "-",
           f"review at {cfg['drawdown_review_pct']:g}%" if dd is not None
           else "tracking starts with the daily run",
-          "#B3261E" if isinstance(dd, (int, float)) and dd <= cfg["drawdown_review_pct"]
-          else "#111827")
+          isinstance(dd, (int, float)) and dd <= cfg["drawdown_review_pct"])
     orisk = m["open_risk_pct"]
     _tile(t2, "Open risk", f"{orisk:.1f}%" if orisk is not None else "-",
           f"cap {cfg['max_open_risk_pct']:g}% · positions with a stop",
-          "#B3261E" if orisk and orisk >= cfg["max_open_risk_pct"] else "#111827")
+          bool(orisk and orisk >= cfg["max_open_risk_pct"]))
     cov = m["stop_coverage_pct"]
     _tile(t3, "Stop orders resting",
           f"{cov:.0f}%" if cov is not None else "unknown",
