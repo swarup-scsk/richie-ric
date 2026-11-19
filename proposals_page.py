@@ -37,12 +37,12 @@ def _docs():
     return [_remote_doc(), plan_store.load_local_proposals()]
 
 
-def pending_count() -> int:
+def pending_count(df_pos=None) -> int:
     """For the nav badge. Cheap: cached fetch + local file."""
     if not plan_store.plan_is_local():
         return 0
     try:
-        return len(plan_store.pending(plan_store.load_raw(), *_docs()))
+        return len(pending_items(df_pos))
     except Exception:
         return 0
 

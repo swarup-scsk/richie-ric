@@ -610,7 +610,7 @@ if st.session_state.get("page") == PAGE_PROPOSALS:
     st.session_state["page"] = PAGE_PLAN
 if st.session_state.get("page") not in nav_pages:
     st.session_state["page"] = PAGE_TODAY if v11 else PAGE_WELCOME
-_n_props = proposals_page.pending_count()
+_n_props = proposals_page.pending_count(df_pos)
 page = st.radio("Navigation", nav_pages, horizontal=True,
                 label_visibility="collapsed", key="page",
                 format_func=lambda p: (f"{p} ({_n_props})"
