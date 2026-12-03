@@ -16,8 +16,9 @@ Thumbs.db
 # Personal trading plan (stops, buy zones) - keep local
 trading_plan.json
 
-# Generated report PDFs - never commit financial data
+# Generated report PDFs / site - never commit financial data
 out/
+site/
 *.pdf
 
 # Plan proposals and your decision log - keep local

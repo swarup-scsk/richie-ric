@@ -230,7 +230,7 @@ def render(df_pos, total, quote):
         return
     live = df_pos is not None and not df_pos.empty
     owned = ({s for s in df_pos["Yahoo"] if s and s != "unmapped"} if live else set())
-    planned = holdings.planned_symbols(df_pos) if live else set()
+    planned = holdings_mod.planned_symbols(df_pos) if live else set()
     names = {r["Yahoo"]: r["Name"] for _, r in df_pos.iterrows()} if live else {}
     weights = ({r["Yahoo"]: float(r["Worth now"]) / total * 100
                 for _, r in df_pos.iterrows()} if live and total else {})
@@ -352,7 +352,7 @@ def render(df_pos, total, quote):
     not_owned = [s for s in holds if live and s not in planned]
     if local and not_owned:
         st.warning("In your plan as holdings, but you don't own them (or hold "
-                   f"less than £{holdings.PLAN_MIN_GBP}). The plan and the AI "
+                   f"less than £{holdings_mod.PLAN_MIN_GBP}). The plan and the AI "
                    "ignore them; remove them to keep the plan honest.")
         for s in not_owned:
             c1, c2 = st.columns([4, 1])

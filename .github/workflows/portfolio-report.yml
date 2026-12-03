@@ -32,6 +32,8 @@ permissions:
   contents: read
   actions: read
   issues: write   # a failed run opens an issue, which GitHub sends to your phone
+  pages: write    # publish the report to GitHub Pages
+  id-token: write # required by actions/deploy-pages
 
 # never let two runs overlap (a backup check landing on a late morning run)
 concurrency:
@@ -95,8 +97,13 @@ jobs:
           GMAIL_USER: swarupkkar@gmail.com
           REPORT_TO: swarup001@gmail.com
           REPORT_FORCE: ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '1' || '' }}
-          REPORT_SKIP_EMAIL: ${{ (github.event_name == 'workflow_dispatch' && inputs.skip_email) && '1' || '' }}
+          REPORT_SKIP_EMAIL: '1'   # email replaced by the published GitHub Pages report
         run: python build_report.py
+
+      - name: Upload the report site for Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
 
       - name: Publish proposals and run summary for the app
         if: always()
@@ -125,5 +132,20 @@ jobs:
         run: |
           gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "Portfolio report failed $(date -u +%Y-%m-%d)" \
-            --body "The daily run failed (email not sent or the job errored). Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --body "The daily run failed (the job errored or the page was not published). Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             || echo "Could not open an issue"
+
+  # Publish the site/ uploaded above to GitHub Pages (public URL).
+  deploy-pages:
+    needs: report
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

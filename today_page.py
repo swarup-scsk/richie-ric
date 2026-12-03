@@ -13,16 +13,12 @@ Price levels in the plan use the Yahoo quote's own units: pence (GBp) for
 London listings such as AZN.L or RR.L, euros for AIR.PA, dollars for US.
 """
 
-import datetime as dt
 import json
 import os
 
-import pandas as pd
 import streamlit as st
 
-import holdings
 import plan_rules
-import portfolio_facts
 import report_ideas
 
 

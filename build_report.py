@@ -403,6 +403,22 @@ def main():
     render_report_pdf.render(model, pdf_path)
     print(f"Wrote {pdf_path}")
 
+    # 7b. publish a public page + machine-readable copies for an agent to read.
+    # Only the safe portfolio/market sections (no name/email, no proposals or
+    # approval links). GitHub Pages serves this site/ folder, nothing else.
+    try:
+        import render_report_html
+        site = os.path.join(HERE, "site")
+        os.makedirs(site, exist_ok=True)
+        with open(os.path.join(site, "index.html"), "w", encoding="utf-8") as f:
+            f.write(render_report_html.render_html(model))
+        with open(os.path.join(site, "report.md"), "w", encoding="utf-8") as f:
+            f.write(render_report_html.render_markdown(model))
+        _write_json(site, "report.json", render_report_html.safe_subset(model))
+        print("Wrote site/ (index.html, report.md, report.json)")
+    except Exception as e:  # noqa: BLE001
+        print(f"WARN: site build failed: {type(e).__name__}: {e}")
+
     # 8. email
     if os.getenv("REPORT_SKIP_EMAIL") != "1":
         try:
