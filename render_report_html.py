@@ -14,7 +14,7 @@ JSON the page is built from, already stripped to safe fields).
 # only these keys are ever published; everything else in the model is dropped
 SAFE_KEYS = ("generated_at", "focus", "data_complete", "snapshot",
              "considerations", "ideas", "idea_tags", "findings",
-             "breakdowns", "holdings")
+             "breakdowns", "holdings", "portfolio")
 
 _TAG_COLOR = {
     "Bargain": "#0E7C86", "Deep value": "#0F7B3F",
@@ -46,6 +46,17 @@ def _pct_html(v):
     if not isinstance(v, (int, float)):
         return "-"
     return f"<span style='color:{'#0F7B3F' if v >= 0 else '#B3261E'}'>{v:+.1f}%</span>"
+
+
+def _dec(v, dp=2):
+    return f"{v:,.{dp}f}" if isinstance(v, (int, float)) else "-"
+
+
+def _smoney_html(v):
+    if not isinstance(v, (int, float)):
+        return "-"
+    return (f"<span style='color:{'#0F7B3F' if v >= 0 else '#B3261E'}'>"
+            f"£{v:+,.0f}</span>")
 
 
 def _tags_html(tags):
@@ -147,20 +158,32 @@ table{{width:100%;border-collapse:collapse}}.sub{{color:#6b7280;font-size:12px;m
                 h.append(f"<tr><td style='{td}'>{n}</td><td style='{td};text-align:right;width:120px'>{w:.1f}%</td></tr>")
             h.append("</table>")
 
-    # holdings
-    hold = model.get("holdings", []) or []
-    if hold:
-        h.append("<h2>Holdings</h2><table><tr><th style='" + th + "'>Company</th><th style='"
-                 + th + ";text-align:right'>Weight</th><th style='" + th + ";text-align:right'>Worth</th>"
-                 "<th style='" + th + ";text-align:right'>P/L</th><th style='" + th
-                 + ";text-align:right'>Off high</th></tr>")
-        for r in hold:
-            h.append(f"<tr><td style='{td}'>{r['Name']}</td>"
-                     f"<td style='{td};text-align:right'>{_pct(r.get('Weight %'), signed=False)}</td>"
+    # full portfolio snapshot (every holding, the CSV-export columns)
+    port = model.get("portfolio") or model.get("holdings", []) or []
+    if port:
+        thr = th + ";text-align:right"
+        cols = [("Shares", "Shares", 4), ("Avg buy", "Avg buy price", 2),
+                ("Price now", "Price now", 2)]
+        head = (f"<h2>Full portfolio</h2><div style='overflow-x:auto'>"
+                f"<table style='font-size:12px'><tr><th style='{th}'>Company</th>"
+                + "".join(f"<th style='{thr}'>{label}</th>" for label, _, _ in cols)
+                + f"<th style='{thr}'>Today</th><th style='{thr}'>Worth</th>"
+                f"<th style='{thr}'>You paid</th><th style='{thr}'>Gain/Loss</th>"
+                f"<th style='{thr}'>G/L %</th><th style='{thr}'>Upside %</th>"
+                f"<th style='{thr}'>Upside vs buy</th></tr>")
+        h.append(head)
+        for r in port:
+            cells = "".join(f"<td style='{td};text-align:right'>{_dec(r.get(key), dp)}</td>"
+                            for _, key, dp in cols)
+            h.append(f"<tr><td style='{td}'>{r['Name']}</td>{cells}"
+                     f"<td style='{td};text-align:right'>{_pct_html(r.get('Today'))}</td>"
                      f"<td style='{td};text-align:right'>{_money(r.get('Worth now'))}</td>"
+                     f"<td style='{td};text-align:right'>{_money(r.get('You paid'))}</td>"
+                     f"<td style='{td};text-align:right'>{_smoney_html(r.get('Gain/Loss'))}</td>"
                      f"<td style='{td};text-align:right'>{_pct_html(r.get('Gain/Loss %'))}</td>"
-                     f"<td style='{td};text-align:right'>{_pct_html(r.get('Off 52w high %'))}</td></tr>")
-        h.append("</table>")
+                     f"<td style='{td};text-align:right'>{_pct_html(r.get('Upside %'))}</td>"
+                     f"<td style='{td};text-align:right'>{_pct_html(r.get('Upside vs buy %'))}</td></tr>")
+        h.append("</table></div>")
 
     h.append("<p class='cap' style='margin-top:20px'>Information, not financial advice. "
              "Prices from Yahoo Finance can lag ~15 minutes. Levels are in each stock's own "
@@ -212,14 +235,20 @@ def render_markdown(model: dict) -> str:
             out += ["", f"## {title} (% of account)"]
             out += [f"- {n}: {w:.1f}%" for n, w in rows]
 
-    hold = model.get("holdings", []) or []
-    if hold:
-        out += ["", "## Holdings", "| Company | Weight | Worth | P/L | Off high |",
-                "|---|---|---|---|---|"]
-        for r in hold:
-            out.append(f"| {r['Name']} | {_pct(r.get('Weight %'), signed=False)} | "
-                       f"{_money(r.get('Worth now'))} | {_pct(r.get('Gain/Loss %'))} | "
-                       f"{_pct(r.get('Off 52w high %'))} |")
+    port = model.get("portfolio") or model.get("holdings", []) or []
+    if port:
+        out += ["", "## Full portfolio",
+                "| Company | Shares | Avg buy | Price now | Today | Worth | "
+                "You paid | Gain/Loss | G/L % | Upside % | Upside vs buy % |",
+                "|---|---|---|---|---|---|---|---|---|---|---|"]
+        for r in port:
+            out.append("| " + " | ".join([
+                str(r["Name"]), _dec(r.get("Shares"), 4), _dec(r.get("Avg buy price")),
+                _dec(r.get("Price now")), _pct(r.get("Today")),
+                _money(r.get("Worth now")), _money(r.get("You paid")),
+                _smoney(r.get("Gain/Loss")), _pct(r.get("Gain/Loss %")),
+                _pct(r.get("Upside %")), _pct(r.get("Upside vs buy %")),
+            ]) + " |")
 
     out += ["", "_Information, not financial advice. Prices can lag ~15 minutes._"]
     return "\n".join(out)

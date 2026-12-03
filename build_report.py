@@ -152,6 +152,27 @@ def build_report_model(df_pos, total, free, plan, focus, quote=None) -> dict:
                 "Off 52w high %": _num(r["Off 52w high %"]),
             })
 
+    # full portfolio snapshot - every holding, the columns from the CSV export
+    # (shares, avg buy, price now, today, worth, you paid, gain/loss, upside).
+    full = []
+    if df_pos is not None and not df_pos.empty:
+        for _, r in df_pos.iterrows():
+            sym = r["Yahoo"]
+            price_now, avg = _num(r["Price now"]), _num(r["Avg buy price"])
+            tgt = _num((report_data.profile(sym) or {}).get("targetMeanPrice")
+                       if sym and sym != "unmapped" else None)
+            full.append({
+                "Name": r["Name"], "Symbol": sym,
+                "Shares": _num(r["Shares"]), "Avg buy price": avg,
+                "Price now": price_now, "Today": _num(r["Today"]),
+                "Worth now": _num(r["Worth now"]), "You paid": _num(r["You paid"]),
+                "Gain/Loss": _num(r["Gain/Loss"]),
+                "Gain/Loss %": _num(r["Gain/Loss %"]),
+                "Upside %": ((tgt - price_now) / price_now * 100)
+                if tgt and price_now else None,
+                "Upside vs buy %": ((tgt - avg) / avg * 100) if tgt and avg else None,
+            })
+
     return {
         "generated_at": dt.datetime.now(LONDON).strftime("%a %d %b %Y, %H:%M %Z"),
         "focus": focus,
@@ -170,6 +191,7 @@ def build_report_model(df_pos, total, free, plan, focus, quote=None) -> dict:
             "country": _series_rows(bd.get("country")),
         },
         "holdings": holdings,
+        "portfolio": full,
     }
 
 
