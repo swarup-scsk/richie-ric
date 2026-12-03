@@ -249,8 +249,8 @@ def _resolve_focus():
 
 
 # Full-run slot in UTC. Keep in step with the cron line in
-# .github/workflows/portfolio-report.yml (47 5), minus 2 minutes.
-FULL_SLOTS_UTC = (dt.time(5, 45),)
+# .github/workflows/portfolio-report.yml (2 2), minus 2 minutes.
+FULL_SLOTS_UTC = (dt.time(2, 0),)
 
 
 REPORT_VERSION = (os.getenv("REPORT_VERSION") or "1.1").strip()

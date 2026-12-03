@@ -1,20 +1,17 @@
 name: Portfolio report
 
-# Emails the portfolio report once each weekday morning (05:47 UTC: 05:47
-# London in winter / 06:47 in summer), before the UK open in either season.
-# Two backup checks re-run it only if GitHub dropped the morning run. The report
-# always sends when the cron fires; build_report.py no longer gates on the
-# exact hour, because GitHub can delay a scheduled run by hours (a delayed run
-# used to skip and send nothing). Timing is therefore approximate - GitHub's
-# free scheduler is not punctual - but a report will arrive each run.
+# Publishes the report to GitHub Pages overnight, AFTER the US close, so the
+# 5 AM UK agent always reads a fresh post-close report. Main run ~02:02 UTC
+# (02:02 GMT / 03:02 BST London); two backup checks run only if GitHub dropped
+# the main run. Timing is approximate - GitHub's free scheduler is not punctual
+# - but the early slot leaves a buffer before 5 AM.
 
 on:
   schedule:
     # Off the hour on purpose: GitHub drops scheduled runs most often at :00.
-    - cron: "47 5 * * 1-5"   # morning: 05:47 UTC (06:47 London in summer)
-    # backup checks: send nothing unless the morning run above never started,
-    # in which case they run the full report (see full_run_missed).
-    - cron: "17 6,7 * * 1-5"
+    - cron: "2 2 * * 1-5"    # ~02:02 UTC, after the US close, before 5 AM UK
+    # backup checks: do nothing unless the main run above never started today.
+    - cron: "17 3,4 * * 1-5"
   workflow_dispatch:
     inputs:
       force:
